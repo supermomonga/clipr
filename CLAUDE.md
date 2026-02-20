@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `clipr` は URL を入力として Web ページの内容を Markdown 形式で出力する Web Clipper CLI ツール。Bun（TypeScript）で実装し、シングルバイナリとして配布する。
 
-仕様書: `docs/specification.local.md`
+仕様書: `docs/specification.md`
 
 ## ランタイム
 
