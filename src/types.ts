@@ -12,6 +12,8 @@ export interface ClipData {
   title: string
   content: string
   metadata?: Record<string, unknown>
+  /** ハンドラーが推奨するファイル名（拡張子なし）。--name 未指定時のデフォルトとして使われる */
+  filename?: string
 }
 
 export interface Handler {

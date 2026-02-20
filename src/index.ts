@@ -15,10 +15,11 @@ program
   .command('clip <url>')
   .description('URLの内容を取得してMarkdownとして出力する')
   .option('--template <name>', '使用するテンプレート名')
-  .option('--output <path>', '出力先ファイルパス')
+  .option('--name <name>', '出力ファイル名（拡張子なし）。指定時はファイルに保存。未指定時はハンドラーが決定')
+  .option('--output-dir <dir>', 'ファイル保存先ディレクトリ。未指定時はカレントディレクトリ')
   .option('--attachments <dir>', '添付ファイルの保存先ディレクトリ', '_attachments')
   .option('--verbose', 'デバッグ情報をstderrに出力する')
-  .action(async (url: string, options: { template?: string; output?: string; attachments: string; verbose?: boolean }) => {
+  .action(async (url: string, options: { template?: string; name?: string; outputDir?: string; attachments: string; verbose?: boolean }) => {
     try {
       await clip(url, options)
     } catch (err) {

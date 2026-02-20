@@ -18,7 +18,7 @@ Bun で実装し、シングルバイナリとして配布する。
   - GitHub リポジトリ
 - Handlebars テンプレートで出力形式をカスタマイズ可能
 - カスタムハンドラー（プラグイン）機構
-- `--output` オプションでファイルへの直接保存
+- `--name` / `--output-dir` オプションでファイルへの直接保存
 
 ---
 
@@ -69,7 +69,8 @@ clipr clip <url> [options]
 | オプション | 型 | デフォルト | 説明 |
 |---|---|---|---|
 | `--template <name>` | string | — | 使用するテンプレート名を指定する |
-| `--output <path>` | string | — | 出力先ファイルパス。未指定時は stdout |
+| `--name <name>` | string | — | 出力ファイル名（拡張子なし）。指定した場合はファイルに保存。未指定時はハンドラーが決定する |
+| `--output-dir <dir>` | string | — | ファイル保存先ディレクトリ。`--name` または `--output-dir` が指定された場合はファイルに保存し、どちらも未指定の場合は stdout に出力する。未指定時はカレントディレクトリ |
 | `--attachments <dir>` | string | — | 添付ファイル（画像・動画など）の保存先ディレクトリ。指定した場合、`ctx.attachmentsDir` 経由でハンドラーに渡される |
 | `--verbose` | flag | false | デバッグ情報を stderr に出力する |
 
@@ -79,17 +80,23 @@ clipr clip <url> [options]
 # stdout に出力
 clipr clip https://github.com/supermomonga/clipr
 
-# ファイルに保存
-clipr clip https://github.com/supermomonga/clipr --output note.md
+# ファイル名を指定して保存（カレントディレクトリに note.md として保存）
+clipr clip https://github.com/supermomonga/clipr --name note
+
+# 保存先ディレクトリを指定（ファイル名はハンドラーが決定）
+clipr clip https://github.com/supermomonga/clipr --output-dir ~/notes
+
+# ファイル名と保存先ディレクトリを両方指定
+clipr clip https://github.com/supermomonga/clipr --name note --output-dir ~/notes
 
 # テンプレート指定
 clipr clip https://github.com/supermomonga/clipr --template obsidian
 
 # テンプレート指定 + ファイル保存
-clipr clip https://x.com/user/status/123456789 --template obsidian --output tweet.md
+clipr clip https://x.com/user/status/123456789 --template obsidian --name tweet --output-dir ~/notes
 
 # 添付ファイルをダウンロードして保存
-clipr clip https://x.com/user/status/123456789 --output tweet.md --attachments ./_attachments
+clipr clip https://x.com/user/status/123456789 --name tweet --attachments ./_attachments
 ```
 
 ---
@@ -541,6 +548,13 @@ interface ClipData {
 
   /** ハンドラー固有のメタデータ */
   metadata?: Record<string, unknown>
+
+  /**
+   * ハンドラーが推奨するファイル名（拡張子なし）。
+   * `--name` が未指定の場合にデフォルトのファイル名として使用される。
+   * 未設定の場合は title を元に自動生成される。
+   */
+  filename?: string
 }
 ```
 
