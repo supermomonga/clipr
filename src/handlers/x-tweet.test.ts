@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'bun:test'
 import xTweetHandler from './x-tweet.js'
 
+const ctx = { env: {} }
+
 describe('xTweetHandler.match()', () => {
   it.each([
     'https://x.com/user/status/123456789',
@@ -21,24 +23,37 @@ describe('xTweetHandler.match()', () => {
 })
 
 describe('xTweetHandler.status', () => {
-  it('CLIPR_X_BEARER_TOKEN が未設定なら available: false', () => {
-    const original = process.env.CLIPR_X_BEARER_TOKEN
-    try {
-      delete process.env.CLIPR_X_BEARER_TOKEN
-      expect(xTweetHandler.status.available).toBe(false)
-    } finally {
-      if (original !== undefined) process.env.CLIPR_X_BEARER_TOKEN = original
-    }
+  it('認証なしでも available: true（ゲストクライアント対応）', () => {
+    expect(xTweetHandler.status?.available).toBe(true)
+  })
+})
+
+// https://x.com/i/status/2023227666313486771
+// SOU_BTC による引用ポスト（jacksonhinklle のポストを引用）
+describe('xTweetHandler.fetch() — 引用ポスト (2023227666313486771)', () => {
+  it('ポスト主の名前・usernameがtitleとcontentに含まれる', async () => {
+    const result = await xTweetHandler.fetch('https://x.com/i/status/2023227666313486771', ctx)
+    expect(result.title).toContain('SOU')
+    expect(result.title).toContain('@SOU_BTC')
+    expect(result.content).toContain('SOU')
+    expect(result.content).toContain('@SOU_BTC')
   })
 
-  it('CLIPR_X_BEARER_TOKEN が設定されていれば available: true', () => {
-    const original = process.env.CLIPR_X_BEARER_TOKEN
-    try {
-      process.env.CLIPR_X_BEARER_TOKEN = 'test-token'
-      expect(xTweetHandler.status.available).toBe(true)
-    } finally {
-      if (original !== undefined) process.env.CLIPR_X_BEARER_TOKEN = original
-      else delete process.env.CLIPR_X_BEARER_TOKEN
-    }
+  it('ポスト本文が含まれる', async () => {
+    const result = await xTweetHandler.fetch('https://x.com/i/status/2023227666313486771', ctx)
+    expect(result.content).toContain('トランプ')
+    expect(result.content).toContain('イラン')
+  })
+
+  it('引用先ポストの内容が含まれる', async () => {
+    const result = await xTweetHandler.fetch('https://x.com/i/status/2023227666313486771', ctx)
+    expect(result.content).toContain('@jacksonhinklle')
+    expect(result.content).toContain('BREAKING')
+  })
+
+  it('metadataにlikeCount・retweetCountが含まれる', async () => {
+    const result = await xTweetHandler.fetch('https://x.com/i/status/2023227666313486771', ctx)
+    expect(typeof result.metadata?.likeCount).toBe('number')
+    expect(typeof result.metadata?.retweetCount).toBe('number')
   })
 })
