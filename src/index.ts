@@ -16,8 +16,9 @@ program
   .description('URLの内容を取得してMarkdownとして出力する')
   .option('--template <name>', '使用するテンプレート名')
   .option('--output <path>', '出力先ファイルパス')
+  .option('--attachments <dir>', '添付ファイルの保存先ディレクトリ')
   .option('--verbose', 'デバッグ情報をstderrに出力する')
-  .action(async (url: string, options: { template?: string; output?: string; verbose?: boolean }) => {
+  .action(async (url: string, options: { template?: string; output?: string; attachments?: string; verbose?: boolean }) => {
     try {
       await clip(url, options)
     } catch (err) {

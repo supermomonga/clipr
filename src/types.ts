@@ -5,6 +5,7 @@ export interface Status {
 
 export interface ClipContext {
   env: Record<string, string | undefined>
+  attachmentsDir?: string
 }
 
 export interface ClipData {

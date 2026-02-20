@@ -6,11 +6,15 @@ import type { ClipContext } from '../types.js'
 interface ClipOptions {
   template?: string
   output?: string
+  attachments?: string
   verbose?: boolean
 }
 
 export async function clip(url: string, options: ClipOptions): Promise<void> {
-  const ctx: ClipContext = { env: process.env as Record<string, string | undefined> }
+  const ctx: ClipContext = {
+    env: process.env as Record<string, string | undefined>,
+    attachmentsDir: options.attachments,
+  }
 
   if (options.verbose) {
     process.stderr.write(`[clipr] URL: ${url}\n`)
