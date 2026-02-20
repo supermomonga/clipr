@@ -70,6 +70,7 @@ clipr clip <url> [options]
 |---|---|---|---|
 | `--template <name>` | string | — | 使用するテンプレート名を指定する |
 | `--output <path>` | string | — | 出力先ファイルパス。未指定時は stdout |
+| `--attachments <dir>` | string | — | 添付ファイル（画像・動画など）の保存先ディレクトリ。指定した場合、`ctx.attachmentsDir` 経由でハンドラーに渡される |
 | `--verbose` | flag | false | デバッグ情報を stderr に出力する |
 
 #### 使用例
@@ -86,6 +87,9 @@ clipr clip https://github.com/supermomonga/clipr --template obsidian
 
 # テンプレート指定 + ファイル保存
 clipr clip https://x.com/user/status/123456789 --template obsidian --output tweet.md
+
+# 添付ファイルをダウンロードして保存
+clipr clip https://x.com/user/status/123456789 --output tweet.md --attachments ./_attachments
 ```
 
 ---
@@ -426,6 +430,61 @@ export default {
 } satisfies Handler
 ```
 
+### 添付ファイルのダウンロード
+
+添付ファイルのダウンロードは**ハンドラーの任意の責務**である。
+
+- ハンドラーは `ctx.attachmentsDir` が `undefined` でない場合にのみ、添付ファイルをダウンロードする
+- `ctx.attachmentsDir` が指定されていない場合、ハンドラーはダウンロードを行わず Markdown 内の URL はリモートのまま返す
+- ダウンロードしたファイルは `ctx.attachmentsDir` に保存し、Markdown 内の該当 URL をローカルパス（CWD からの相対パス）に書き換えて返す
+
+#### ファイル命名規則
+
+1. URL からオリジナルのファイル名を使用する（例: `hero.png`）
+2. 同名ファイルがすでに存在する場合は `-1`, `-2` ... のサフィックスを付与して衝突を回避する（例: `hero-1.png`）
+3. URL にファイル名が含まれない場合や判断できない場合は `attachment-<n>.<ext>` 形式にフォールバックする
+
+#### 添付ファイルを扱うハンドラーの実装例
+
+```typescript
+import type { ClipContext, ClipData, Handler } from 'clipr'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join, basename } from 'node:path'
+
+async function downloadAttachment(url: string, dir: string): Promise<string> {
+  const originalName = basename(new URL(url).pathname) || 'attachment'
+  let filename = originalName
+  let i = 1
+  while (existsSync(join(dir, filename))) {
+    const [base, ...extParts] = originalName.split('.')
+    filename = extParts.length ? `${base}-${i}.${extParts.join('.')}` : `${base}-${i}`
+    i++
+  }
+  const res = await globalThis.fetch(url)
+  const buf = await res.arrayBuffer()
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, filename), Buffer.from(buf))
+  return join(dir, filename) // CWD からの相対パス
+}
+
+export default {
+  name: 'my-site',
+  match(url: string) { return url.startsWith('https://example.com/') },
+  async fetch(url: string, ctx: ClipContext): Promise<ClipData> {
+    let content = '![photo](https://example.com/img/photo.png)'
+
+    if (ctx.attachmentsDir) {
+      const localPath = await downloadAttachment('https://example.com/img/photo.png', ctx.attachmentsDir)
+      content = content.replace('https://example.com/img/photo.png', localPath)
+    }
+
+    return { title: 'Example', content, metadata: {} }
+  },
+} satisfies Handler
+```
+
+---
+
 ### 型定義
 
 ```typescript
@@ -465,6 +524,12 @@ interface Status {
 interface ClipContext {
   /** 環境変数（process.env の内容） */
   env: Record<string, string | undefined>
+
+  /**
+   * 添付ファイルの保存先ディレクトリ（`--attachments <dir>` で指定されたパス）。
+   * 未指定時は undefined。ハンドラーはこの値が存在する場合のみ添付ファイルをダウンロードする。
+   */
+  attachmentsDir?: string
 }
 
 interface ClipData {
