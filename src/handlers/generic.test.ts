@@ -1,0 +1,73 @@
+import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test'
+import type { ClipContext } from '../types.js'
+
+describe('generic handler', () => {
+  describe('match()', () => {
+    it('matches all URLs (returns true)', async () => {
+      const genericHandler = (await import('./generic.js')).default
+      expect(genericHandler.match('https://example.com')).toBe(true)
+      expect(genericHandler.match('http://example.com/path')).toBe(true)
+      expect(genericHandler.match('https://any-url.com/anything')).toBe(true)
+    })
+  })
+
+  describe('fetch()', () => {
+    it('fetches content using Playwright', async () => {
+      const mockContent = '<html><body><article><h1>Test Title</h1><p>Test content</p></article></body></html>'
+      const mockPageTitle = 'Test Page Title'
+
+      const mockPage = {
+        goto: mock(() => Promise.resolve()),
+        content: mock(() => Promise.resolve(mockContent)),
+        title: mock(() => Promise.resolve(mockPageTitle)),
+      }
+
+      const mockBrowser = {
+        newPage: mock(() => Promise.resolve(mockPage)),
+        close: mock(() => Promise.resolve()),
+      }
+
+      // モジュールをモック
+      mock.module('playwright', () => ({
+        chromium: {
+          launch: mock(() => Promise.resolve(mockBrowser)),
+        },
+      }))
+
+      mock.module('jsdom', () => ({
+        JSDOM: mock(() => ({
+          window: {
+            document: {
+              body: {
+                textContent: 'Test content',
+              },
+            },
+          },
+        })),
+      }))
+
+      mock.module('@mozilla/readability', () => ({
+        Readability: mock(() => ({
+          parse: mock(() => ({
+            title: 'Article Title',
+            textContent: 'Article content',
+          })),
+        })),
+      }))
+
+      // Re-import after mocking
+      const genericHandler = (await import('./generic.js')).default
+      const ctx: ClipContext = { env: {} }
+
+      const result = await genericHandler.fetch('https://example.com', ctx)
+
+      expect(mockPage.goto).toHaveBeenCalledWith('https://example.com', { waitUntil: 'networkidle' })
+      expect(mockPage.content).toHaveBeenCalled()
+      expect(mockBrowser.close).toHaveBeenCalled()
+
+      expect(result).toHaveProperty('title')
+      expect(result).toHaveProperty('content')
+      expect(result).toHaveProperty('metadata')
+    })
+  })
+})

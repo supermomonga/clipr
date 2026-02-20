@@ -1,0 +1,21 @@
+{
+  "name": "clipr",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/jsdom": "^27.0.0",
+    "@types/node": "^25.3.0",
+    "playwright": "^1.58.2"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.6.0",
+    "commander": "^14.0.3",
+    "handlebars": "^4.7.8",
+    "jsdom": "^28.1.0"
+  }
+}

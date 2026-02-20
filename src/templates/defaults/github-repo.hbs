@@ -1,0 +1,16 @@
+---
+title: "{{metadata.fullName}}"
+url: {{url}}
+stars: {{metadata.stars}}
+forks: {{metadata.forks}}
+language: {{metadata.language}}
+topics: [{{#each metadata.topics}}"{{this}}"{{#unless @last}}, {{/unless}}{{/each}}]
+license: {{metadata.license}}
+date: {{clippedAt}}
+---
+
+# {{metadata.fullName}}
+
+> {{metadata.description}}
+
+{{content}}
