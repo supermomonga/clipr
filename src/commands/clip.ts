@@ -6,7 +6,7 @@ import type { ClipContext } from '../types.js'
 interface ClipOptions {
   template?: string
   output?: string
-  attachments?: string
+  attachments: string
   verbose?: boolean
 }
 

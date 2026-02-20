@@ -4,9 +4,10 @@ import { homedir } from 'node:os'
 import type { Handler } from '../types.js'
 import xTweetHandler from './x-tweet.js'
 import githubRepoHandler from './github-repo.js'
+import noteHandler from './note.js'
 import genericHandler from './generic.js'
 
-const BUILTIN_HANDLERS: Handler[] = [xTweetHandler, githubRepoHandler]
+const BUILTIN_HANDLERS: Handler[] = [xTweetHandler, githubRepoHandler, noteHandler]
 
 async function loadHandlersFromDir(dir: string): Promise<Handler[]> {
   try {

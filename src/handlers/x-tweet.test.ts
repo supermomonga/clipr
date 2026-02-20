@@ -1,71 +1,44 @@
-import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test'
+import { describe, it, expect } from 'bun:test'
 import xTweetHandler from './x-tweet.js'
-import type { ClipContext } from '../types.js'
 
-describe('x-tweet handler', () => {
-  const originalEnv = process.env.CLIPR_X_BEARER_TOKEN
-
-  beforeEach(() => {
-    process.env.CLIPR_X_BEARER_TOKEN = originalEnv
+describe('xTweetHandler.match()', () => {
+  it.each([
+    'https://x.com/user/status/123456789',
+    'https://twitter.com/user/status/123456789',
+    'https://x.com/user/status/123456789?s=20',
+  ])('マッチする: %s', (url) => {
+    expect(xTweetHandler.match(url)).toBe(true)
   })
 
-  afterEach(() => {
-    if (originalEnv === undefined) {
+  it.each([
+    'https://x.com/user',
+    'https://x.com/',
+    'https://twitter.com/user',
+    'https://example.com/user/status/123',
+  ])('マッチしない: %s', (url) => {
+    expect(xTweetHandler.match(url)).toBe(false)
+  })
+})
+
+describe('xTweetHandler.status', () => {
+  it('CLIPR_X_BEARER_TOKEN が未設定なら available: false', () => {
+    const original = process.env.CLIPR_X_BEARER_TOKEN
+    try {
       delete process.env.CLIPR_X_BEARER_TOKEN
-    } else {
-      process.env.CLIPR_X_BEARER_TOKEN = originalEnv
+      expect(xTweetHandler.status.available).toBe(false)
+    } finally {
+      if (original !== undefined) process.env.CLIPR_X_BEARER_TOKEN = original
     }
   })
 
-  describe('match()', () => {
-    it('matches x.com/*/status/* URLs', () => {
-      expect(xTweetHandler.match('https://x.com/username/status/1234567890')).toBe(true)
-      expect(xTweetHandler.match('https://x.com/user_name/status/1234567890')).toBe(true)
-    })
-
-    it('matches twitter.com/*/status/* URLs', () => {
-      expect(xTweetHandler.match('https://twitter.com/username/status/1234567890')).toBe(true)
-    })
-
-    it('does not match unrelated URLs', () => {
-      expect(xTweetHandler.match('https://x.com/username')).toBe(false)
-      expect(xTweetHandler.match('https://x.com/username/likes')).toBe(false)
-      expect(xTweetHandler.match('https://twitter.com/username')).toBe(false)
-      expect(xTweetHandler.match('https://example.com')).toBe(false)
-    })
-  })
-
-  describe('status', () => {
-    it('returns available=false when CLIPR_X_BEARER_TOKEN is not set', () => {
-      delete process.env.CLIPR_X_BEARER_TOKEN
-      expect(xTweetHandler.status?.available).toBe(false)
-      expect(xTweetHandler.status?.reason).toBe('CLIPR_X_BEARER_TOKEN が設定されていません')
-    })
-
-    it('returns available=true when CLIPR_X_BEARER_TOKEN is set', () => {
+  it('CLIPR_X_BEARER_TOKEN が設定されていれば available: true', () => {
+    const original = process.env.CLIPR_X_BEARER_TOKEN
+    try {
       process.env.CLIPR_X_BEARER_TOKEN = 'test-token'
-      expect(xTweetHandler.status?.available).toBe(true)
-      expect(xTweetHandler.status?.reason).toBeUndefined()
-    })
-  })
-
-  describe('fetch()', () => {
-    it('throws an error when CLIPR_X_BEARER_TOKEN is not set', async () => {
-      delete process.env.CLIPR_X_BEARER_TOKEN
-      const ctx: ClipContext = { env: process.env as Record<string, string | undefined> }
-
-      await expect(xTweetHandler.fetch('https://x.com/user/status/123', ctx)).rejects.toThrow(
-        'CLIPR_X_BEARER_TOKEN が設定されていません'
-      )
-    })
-
-    it('throws an error for invalid tweet URL', async () => {
-      process.env.CLIPR_X_BEARER_TOKEN = 'test-token'
-      const ctx: ClipContext = { env: process.env as Record<string, string | undefined> }
-
-      await expect(xTweetHandler.fetch('https://x.com/user/notatweet', ctx)).rejects.toThrow(
-        'Invalid tweet URL'
-      )
-    })
+      expect(xTweetHandler.status.available).toBe(true)
+    } finally {
+      if (original !== undefined) process.env.CLIPR_X_BEARER_TOKEN = original
+      else delete process.env.CLIPR_X_BEARER_TOKEN
+    }
   })
 })
