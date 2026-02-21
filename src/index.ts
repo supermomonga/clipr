@@ -19,8 +19,9 @@ program
   .option('--name <name>', '出力ファイル名（拡張子なし）。指定時はファイルに保存。未指定時はハンドラーが決定')
   .option('--output-dir <dir>', 'ファイル保存先ディレクトリ。未指定時はカレントディレクトリ')
   .option('--attachments <dir>', '添付ファイルの保存先ディレクトリ', '_attachments')
+  .option('--stdout', 'ファイル保存せずstdoutに出力する')
   .option('--verbose', 'デバッグ情報をstderrに出力する')
-  .action(async (url: string, options: { template?: string; name?: string; outputDir?: string; attachments: string; verbose?: boolean }) => {
+  .action(async (url: string, options: { template?: string; name?: string; outputDir?: string; attachments: string; stdout?: boolean; verbose?: boolean }) => {
     try {
       await clip(url, options)
     } catch (err) {

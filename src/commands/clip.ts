@@ -9,6 +9,7 @@ interface ClipOptions {
   name?: string
   outputDir?: string
   attachments: string
+  stdout?: boolean
   verbose?: boolean
 }
 
@@ -52,8 +53,9 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
     },
   })
 
-  const fileMode = options.name !== undefined || options.outputDir !== undefined
-  if (fileMode) {
+  if (options.stdout) {
+    process.stdout.write(rendered)
+  } else {
     const filename = options.name ?? clipData.filename ?? sanitizeFilename(clipData.title)
     const dir = options.outputDir ?? '.'
     const filePath = join(dir, `${filename}.md`)
@@ -61,7 +63,5 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
     if (options.verbose) {
       process.stderr.write(`[clipr] 保存先: ${filePath}\n`)
     }
-  } else {
-    process.stdout.write(rendered)
   }
 }
