@@ -64,6 +64,6 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
     const dir = options.outputDir ?? '.'
     const filePath = join(dir, `${filename}.md`)
     await writeFile(filePath, rendered, 'utf-8')
-    logger.debug(`保存先: ${filePath}`)
+    logger.info(`保存しました: ${filePath}`)
   }
 }

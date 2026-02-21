@@ -308,11 +308,11 @@ const xPostExperimentalHandler: Handler = {
         const snaps: string[] = []
         for (let i = 0; i < mainThread.length; i++) {
           const t = mainThread[i]
-          ctx.logger.debug(`スナップショット ${i + 1}/${mainThread.length}: ${t.tweet.restId}`)
+          ctx.logger.info(`スナップショット ${i + 1}/${mainThread.length}: ${t.tweet.restId}`)
           const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
           if (snap) snaps.push(snap)
         }
-        ctx.logger.debug(`スナップショット取得完了: ${snaps.length}/${mainThread.length} 件成功`)
+        ctx.logger.info(`スナップショット取得完了: ${snaps.length}/${mainThread.length} 件成功`)
         if (snaps.length > 0) {
           mainThreadLines.push('', '---', '', ...snaps)
         }
@@ -334,11 +334,11 @@ const xPostExperimentalHandler: Handler = {
           const snaps: string[] = []
           for (let k = 0; k < flattened.length; k++) {
             const t = flattened[k]
-            ctx.logger.debug(`スナップショット ${k + 1}/${flattened.length}: ${t.tweet.restId}`)
+            ctx.logger.info(`スナップショット ${k + 1}/${flattened.length}: ${t.tweet.restId}`)
             const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
             if (snap) snaps.push(snap)
           }
-          ctx.logger.debug(`スナップショット取得完了: ${snaps.length}/${flattened.length} 件成功`)
+          ctx.logger.info(`スナップショット取得完了: ${snaps.length}/${flattened.length} 件成功`)
           if (snaps.length > 0) {
             treeLines.push('', '---', '', ...snaps)
           }
