@@ -66,6 +66,7 @@ describe('list-handlers command', () => {
 
     expect(output).toContain('generic')
     expect(output).toContain('github-repo')
-    expect(output).toContain('x-tweet')
+    expect(output).toContain('x-post-experimental')
+    expect(output).toContain('x-post')
   })
 })

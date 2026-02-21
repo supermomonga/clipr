@@ -61,6 +61,7 @@ const githubRepoHandler: Handler = {
     return {
       title: repoData.full_name,
       content: readmeContent,
+      filename: `github-${repoData.owner.login}-${repoData.name}`,
       metadata: {
         owner: repoData.owner.login,
         repo: repoData.name,

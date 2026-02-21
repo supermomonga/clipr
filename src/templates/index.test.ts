@@ -36,12 +36,40 @@ describe('templates index', () => {
     expect(result).toContain('This is test content.')
   })
 
-  it('renders x-tweet template', async () => {
+  it('renders x-post template', async () => {
     const { renderTemplate } = await import('./index.js')
 
     const tweetData = {
       ...baseData,
-      handler: 'x-tweet',
+      handler: 'x-post',
+      content: 'This is a test tweet from official API!',
+      metadata: {
+        authorName: 'Test User',
+        authorUsername: 'testuser',
+        tweetId: '1234567890',
+        createdAt: '2024-01-01T00:00:00.000Z',
+        likeCount: 200,
+        retweetCount: 100,
+        replyCount: 20,
+        quoteCount: 5,
+      },
+    }
+
+    const result = await renderTemplate({ handlerName: 'x-post', data: tweetData })
+
+    expect(result).toContain('Test User')
+    expect(result).toContain('@testuser')
+    expect(result).toContain('This is a test tweet from official API!')
+    expect(result).toContain('likes: 200')
+    expect(result).toContain('retweets: 100')
+  })
+
+  it('renders x-post-experimental template', async () => {
+    const { renderTemplate } = await import('./index.js')
+
+    const tweetData = {
+      ...baseData,
+      handler: 'x-post-experimental',
       content: 'This is a test tweet!',
       metadata: {
         authorName: 'Test User',
@@ -55,7 +83,7 @@ describe('templates index', () => {
       },
     }
 
-    const result = await renderTemplate({ handlerName: 'x-tweet', data: tweetData })
+    const result = await renderTemplate({ handlerName: 'x-post-experimental', data: tweetData })
 
     expect(result).toContain('Test User')
     expect(result).toContain('@testuser')

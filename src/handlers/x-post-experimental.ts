@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises'
 import type { Handler, ClipContext, ClipData } from '../types.js'
 import { TwitterOpenApi } from 'twitter-openapi-typescript'
 import type { TweetApiUtilsData } from 'twitter-openapi-typescript'
@@ -85,8 +86,8 @@ function collectAuthorThread(data: TweetApiUtilsData, authorScreenName: string):
   return result
 }
 
-const xTweetHandler: Handler = {
-  name: 'x-tweet',
+const xPostExperimentalHandler: Handler = {
+  name: 'x-post-experimental',
 
   get status() {
     return { available: true }
@@ -132,21 +133,27 @@ const xTweetHandler: Handler = {
     const authorScreenName = focal.user.legacy.screenName
     const authorName = focal.user.legacy.name
 
+    // attachmentsDir 配下に記事名サブディレクトリを作成
+    const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-post-experimental-${tweetId}` : undefined
+    if (attachmentsDir) {
+      await mkdir(attachmentsDir, { recursive: true })
+    }
+
     // メインポストのフォーマット（添付画像含む）
-    const sections: string[] = [await formatPost(focal, 0, ctx.attachmentsDir)]
+    const sections: string[] = [await formatPost(focal, 0, attachmentsDir)]
 
     // ポスト主による自己リプライスレッドを追加
     const authorThread = collectAuthorThread(focal, authorScreenName)
     for (const threadPost of authorThread) {
       sections.push('\n---\n')
-      sections.push(await formatPost(threadPost, 0, ctx.attachmentsDir))
+      sections.push(await formatPost(threadPost, 0, attachmentsDir))
     }
 
     // twitter-snap でスナップショット画像を生成
-    if (ctx.attachmentsDir) {
-      const localPath = `${ctx.attachmentsDir}/x-post-${tweetId}.png`
+    if (attachmentsDir) {
+      const localPath = `${attachmentsDir}/x-post-${tweetId}.png`
       const result = Bun.spawnSync(
-        ['npx', 'twitter-snap@latest', url, '-o', `${ctx.attachmentsDir}/x-post-{id}.png`, '--sessionType', 'guest'],
+        ['npx', 'twitter-snap@latest', url, '-o', `${attachmentsDir}/x-post-{id}.png`, '--sessionType', 'guest'],
         { timeout: 60000 },
       )
       if (result.exitCode === 0) {
@@ -158,7 +165,7 @@ const xTweetHandler: Handler = {
     return {
       title: `${authorName} (@${authorScreenName}) — ${focalLegacy.createdAt}`,
       content: sections.join('\n'),
-      filename: `x-tweet-${tweetId}`,
+      filename: `x-post-experimental-${tweetId}`,
       metadata: {
         authorName,
         authorUsername: authorScreenName,
@@ -173,4 +180,4 @@ const xTweetHandler: Handler = {
   },
 }
 
-export default xTweetHandler
+export default xPostExperimentalHandler

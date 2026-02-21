@@ -2,12 +2,13 @@ import { readdir } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Handler } from '../types.js'
-import xTweetHandler from './x-tweet.js'
+import xPostHandler from './x-post.js'
+import xPostExperimentalHandler from './x-post-experimental.js'
 import githubRepoHandler from './github-repo.js'
 import noteHandler from './note.js'
 import genericHandler from './generic.js'
 
-const BUILTIN_HANDLERS: Handler[] = [xTweetHandler, githubRepoHandler, noteHandler]
+const BUILTIN_HANDLERS: Handler[] = [xPostHandler, xPostExperimentalHandler, githubRepoHandler, noteHandler]
 
 async function loadHandlersFromDir(dir: string): Promise<Handler[]> {
   try {
