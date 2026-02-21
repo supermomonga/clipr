@@ -221,7 +221,7 @@ const noteHandler: Handler = {
       })
       // 取り消し線: <s> タグを ~~ 記法に変換
       turndown.addRule('strikethrough', {
-        filter: ['s', 'del', 'strike'],
+        filter: ['s', 'del', 'strike' as keyof HTMLElementTagNameMap],
         replacement: (content) => `~~${content}~~`,
       })
       let content = article?.content ? turndown.turndown(article.content) : ''
