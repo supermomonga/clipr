@@ -13,6 +13,41 @@ function expandUrls(text: string, urls: UrlEntity[]): string {
   return result
 }
 
+async function downloadMediaItem(
+  m: { type: string; mediaUrlHttps: string; extAltText?: string; videoInfo?: { variants: Array<{ bitrate?: number; contentType: string; url: string }> } },
+  tweetId: string,
+  index: number,
+  attachmentsDir: string,
+): Promise<{ localPath: string; remoteUrl: string } | null> {
+  try {
+    let remoteUrl: string
+    let ext: string
+
+    if (m.type === 'photo') {
+      remoteUrl = `${m.mediaUrlHttps}:orig`
+      ext = m.mediaUrlHttps.split('.').at(-1)?.split('?')[0] ?? 'jpg'
+    } else if (m.type === 'video' || m.type === 'animated_gif') {
+      const mp4Variants = (m.videoInfo?.variants ?? []).filter((v) => v.contentType === 'video/mp4')
+      if (mp4Variants.length === 0) return null
+      const best = mp4Variants.reduce((a, b) => ((a.bitrate ?? 0) >= (b.bitrate ?? 0) ? a : b))
+      remoteUrl = best.url
+      ext = 'mp4'
+    } else {
+      return null
+    }
+
+    const localPath = `${attachmentsDir}/x-post-${tweetId}-${index}.${ext}`
+    const res = await fetch(remoteUrl)
+    if (res.ok) {
+      await Bun.write(localPath, await res.arrayBuffer())
+      return { localPath, remoteUrl }
+    }
+  } catch {
+    // ダウンロード失敗は無視
+  }
+  return null
+}
+
 async function formatPost(data: TweetApiUtilsData, quoteDepth = 0, attachmentsDir?: string): Promise<string> {
   const legacy = data.tweet.legacy
   if (!legacy) return ''
@@ -45,23 +80,15 @@ async function formatPost(data: TweetApiUtilsData, quoteDepth = 0, attachmentsDi
     lines.push(prefix + line)
   }
 
-  // 添付画像のダウンロードと挿入
+  // 添付メディアのダウンロードと挿入（全メディアタイプ対応）
   if (attachmentsDir) {
-    const photos = (legacy.extendedEntities?.media ?? []).filter((m) => m.type === 'photo')
-    for (let i = 0; i < photos.length; i++) {
-      const m = photos[i]
-      const ext = m.mediaUrlHttps.split('.').at(-1)?.split('?')[0] ?? 'jpg'
-      const localPath = `${attachmentsDir}/x-post-${tweetId}-${i + 1}.${ext}`
-      try {
-        const remoteUrl = `${m.mediaUrlHttps}:orig`
-        const res = await fetch(remoteUrl)
-        if (res.ok) {
-          await Bun.write(localPath, await res.arrayBuffer())
-          lines.push(prefix)
-          lines.push(`${prefix}[![${m.extAltText ?? ''}](${localPath})](${remoteUrl})`)
-        }
-      } catch {
-        // ダウンロード失敗は無視
+    const allMedia = legacy.extendedEntities?.media ?? []
+    for (let i = 0; i < allMedia.length; i++) {
+      const m = allMedia[i]
+      const result = await downloadMediaItem(m, tweetId, i + 1, attachmentsDir)
+      if (result) {
+        lines.push(prefix)
+        lines.push(`${prefix}[![${m.extAltText ?? ''}](${result.localPath})](${result.remoteUrl})`)
       }
     }
   }
@@ -75,15 +102,90 @@ async function formatPost(data: TweetApiUtilsData, quoteDepth = 0, attachmentsDi
   return lines.join('\n')
 }
 
-function collectAuthorThread(data: TweetApiUtilsData, authorScreenName: string): TweetApiUtilsData[] {
+async function snapTweet(tweetId: string, username: string, attachmentsDir: string): Promise<string | null> {
+  const tweetUrl = `https://x.com/${username}/status/${tweetId}`
+  const localPath = `${attachmentsDir}/x-snap-${tweetId}.png`
+  const result = Bun.spawnSync(
+    ['npx', 'twitter-snap@latest', tweetUrl, '-o', `${attachmentsDir}/x-snap-{id}.png`, '--sessionType', 'guest'],
+    { timeout: 60000 },
+  )
+  if (result.exitCode === 0) {
+    return `![ツイート画像](${localPath})`
+  }
+  return null
+}
+
+// data.data 内のツイートから親チェーンをたどりメインスレッドを構築
+function buildMainThread(allData: TweetApiUtilsData[], focalTweetId: string): TweetApiUtilsData[] {
+  const dataMap = new Map<string, TweetApiUtilsData>()
+  for (const d of allData) {
+    dataMap.set(d.tweet.restId, d)
+  }
+
+  const focal = dataMap.get(focalTweetId)
+  if (!focal) return []
+
+  // focal から親チェーンをたどる
+  const chain: TweetApiUtilsData[] = [focal]
+  let current = focal
+  while (true) {
+    const parentId = current.tweet.legacy?.inReplyToStatusIdStr
+    if (!parentId) break
+    const parent = dataMap.get(parentId)
+    if (!parent) break
+    chain.push(parent)
+    current = parent
+  }
+
+  // ルート → focal の時系列順に反転
+  chain.reverse()
+
+  return chain
+}
+
+// focal 以下の同一著者セルフリプライを収集
+function collectAuthorSelfReplies(data: TweetApiUtilsData, authorScreenName: string): TweetApiUtilsData[] {
   const result: TweetApiUtilsData[] = []
   for (const reply of data.replies) {
     if (reply.user.legacy.screenName === authorScreenName) {
       result.push(reply)
-      result.push(...collectAuthorThread(reply, authorScreenName))
+      result.push(...collectAuthorSelfReplies(reply, authorScreenName))
     }
   }
   return result
+}
+
+// TweetApiUtilsData ツリーをフラット化
+function flattenTweetTree(data: TweetApiUtilsData): TweetApiUtilsData[] {
+  const result: TweetApiUtilsData[] = [data]
+  for (const reply of data.replies) {
+    result.push(...flattenTweetTree(reply))
+  }
+  return result
+}
+
+// サブツリーにメインスレッド参加者が含まれるかチェック
+function hasMainThreadParticipant(data: TweetApiUtilsData, screenNames: Set<string>): boolean {
+  if (screenNames.has(data.user.legacy.screenName)) return true
+  return data.replies.some((r) => hasMainThreadParticipant(r, screenNames))
+}
+
+// focal.replies からサブツリーを収集・フィルタリング
+function collectSubTrees(focal: TweetApiUtilsData, mainThreadScreenNames: Set<string>): TweetApiUtilsData[][] {
+  const authorScreenName = focal.user.legacy.screenName
+  const subTrees: TweetApiUtilsData[][] = []
+
+  for (const reply of focal.replies) {
+    // 同一著者のセルフリプライはメインスレッドに含まれるのでスキップ
+    if (reply.user.legacy.screenName === authorScreenName) continue
+
+    // メインスレッド参加者が含まれるサブツリーのみ
+    if (hasMainThreadParticipant(reply, mainThreadScreenNames)) {
+      subTrees.push(flattenTweetTree(reply))
+    }
+  }
+
+  return subTrees
 }
 
 const xPostExperimentalHandler: Handler = {
@@ -116,13 +218,16 @@ const xPostExperimentalHandler: Handler = {
 
     const isAuthenticated = !!(authToken && ct0)
     let focal: TweetApiUtilsData | undefined
+    let allData: TweetApiUtilsData[] = []
 
     if (isAuthenticated) {
       const response = await client.getTweetApi().getTweetDetail({ focalTweetId: tweetId })
-      focal = response.data.data.find((t) => t.tweet.restId === tweetId)
+      allData = response.data.data
+      focal = allData.find((t) => t.tweet.restId === tweetId)
     } else {
       const response = await client.getDefaultApi().getTweetResultByRestId({ tweetId })
       focal = response.data ?? undefined
+      if (focal) allData = [focal]
     }
 
     if (!focal) throw new Error('ツイートが見つかりませんでした')
@@ -134,38 +239,92 @@ const xPostExperimentalHandler: Handler = {
     const authorName = focal.user.legacy.name
 
     // attachmentsDir 配下に記事名サブディレクトリを作成
-    const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-post-experimental-${tweetId}` : undefined
+    const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-exp-${tweetId}-${authorScreenName}` : undefined
     if (attachmentsDir) {
       await mkdir(attachmentsDir, { recursive: true })
     }
 
-    // メインポストのフォーマット（添付画像含む）
-    const sections: string[] = [await formatPost(focal, 0, attachmentsDir)]
-
-    // ポスト主による自己リプライスレッドを追加
-    const authorThread = collectAuthorThread(focal, authorScreenName)
-    for (const threadPost of authorThread) {
-      sections.push('\n---\n')
-      sections.push(await formatPost(threadPost, 0, attachmentsDir))
+    // 1. メインスレッド構築
+    let mainThread: TweetApiUtilsData[]
+    if (isAuthenticated) {
+      // 親チェーン（ルート → focal）
+      mainThread = buildMainThread(allData, tweetId)
+      // focal 以下の同一著者セルフリプライを追加
+      const selfReplies = collectAuthorSelfReplies(focal, authorScreenName)
+      mainThread.push(...selfReplies)
+    } else {
+      mainThread = [focal]
     }
 
-    // twitter-snap でスナップショット画像を生成
-    if (attachmentsDir) {
-      const localPath = `${attachmentsDir}/x-post-${tweetId}.png`
-      const result = Bun.spawnSync(
-        ['npx', 'twitter-snap@latest', url, '-o', `${attachmentsDir}/x-post-{id}.png`, '--sessionType', 'guest'],
-        { timeout: 60000 },
-      )
-      if (result.exitCode === 0) {
-        sections.push('\n---\n')
-        sections.push(`![ツイート画像](${localPath})`)
+    // 2. サブツリー構築（認証モードのみ）
+    let subTrees: TweetApiUtilsData[][] = []
+    if (isAuthenticated) {
+      const mainThreadScreenNames = new Set(mainThread.map((d) => d.user.legacy.screenName))
+      subTrees = collectSubTrees(focal, mainThreadScreenNames)
+    }
+
+    // 3. コンテンツ組み立て
+    const isSingleTweet = mainThread.length === 1 && subTrees.length === 0
+    let content: string
+
+    if (isSingleTweet) {
+      // 単一ツイート：見出しなし
+      content = await formatPost(focal, 0, attachmentsDir)
+      if (attachmentsDir) {
+        const snap = await snapTweet(tweetId, authorScreenName, attachmentsDir)
+        if (snap) {
+          content += '\n\n---\n\n' + snap
+        }
       }
+    } else {
+      const sections: string[] = []
+
+      // Main Thread セクション
+      const mainThreadLines: string[] = ['## Main Thread', '']
+      for (let i = 0; i < mainThread.length; i++) {
+        if (i > 0) mainThreadLines.push('', '---', '')
+        mainThreadLines.push(await formatPost(mainThread[i], 0, attachmentsDir))
+      }
+      if (attachmentsDir) {
+        const snaps: string[] = []
+        for (const t of mainThread) {
+          const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
+          if (snap) snaps.push(snap)
+        }
+        if (snaps.length > 0) {
+          mainThreadLines.push('', '---', '', ...snaps)
+        }
+      }
+      sections.push(mainThreadLines.join('\n'))
+
+      // Sub tree セクション
+      for (let i = 0; i < subTrees.length; i++) {
+        const treeLines: string[] = [`## Sub tree ${i + 1}`, '']
+        const flattened = subTrees[i]
+        for (let j = 0; j < flattened.length; j++) {
+          if (j > 0) treeLines.push('', '---', '')
+          treeLines.push(await formatPost(flattened[j], 0, attachmentsDir))
+        }
+        if (attachmentsDir) {
+          const snaps: string[] = []
+          for (const t of flattened) {
+            const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
+            if (snap) snaps.push(snap)
+          }
+          if (snaps.length > 0) {
+            treeLines.push('', '---', '', ...snaps)
+          }
+        }
+        sections.push(treeLines.join('\n'))
+      }
+
+      content = sections.join('\n\n')
     }
 
     return {
       title: `${authorName} (@${authorScreenName}) — ${focalLegacy.createdAt}`,
-      content: sections.join('\n'),
-      filename: `x-post-experimental-${tweetId}`,
+      content,
+      filename: `x-exp-${tweetId}-${authorScreenName}`,
       metadata: {
         authorName,
         authorUsername: authorScreenName,
