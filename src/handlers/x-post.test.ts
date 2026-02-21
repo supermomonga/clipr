@@ -93,3 +93,61 @@ describe('xPostHandler.fetch()', () => {
     )
   })
 })
+
+describe('xPostHandler.fetch() - リプライツリー統合テスト', () => {
+  const hasCredentials = () => {
+    const hasOAuth = OAUTH_ENV_KEYS.every((k) => !!process.env[k])
+    const hasBearer = !!process.env.CLIPR_X_API_BEARER_TOKEN
+    return hasOAuth || hasBearer
+  }
+
+  it('リプライチェーンのメインスレッドが正しく構築される', async () => {
+    if (!hasCredentials()) {
+      console.log('Skipping: X API credentials not configured')
+      return
+    }
+
+    const ctx = { env: process.env as Record<string, string | undefined> }
+    const result = await xPostHandler.fetch('https://x.com/elonmusk/status/2025078689872949440', ctx)
+
+    // メインスレッドが構築されている（リプライチェーンに属するツイートの場合）
+    expect(result.content).toContain('## Main Thread')
+
+    // metadata が指定ツイート基準である
+    expect(result.metadata?.tweetId).toBe('2025078689872949440')
+    expect(result.metadata?.authorUsername).toBeDefined()
+    expect(result.metadata?.createdAt).toBeDefined()
+  }, 30000)
+
+  it('サブツリーの見出しが含まれる（search/recent の範囲内の場合）', async () => {
+    if (!hasCredentials()) {
+      console.log('Skipping: X API credentials not configured')
+      return
+    }
+
+    const ctx = { env: process.env as Record<string, string | undefined> }
+    const result = await xPostHandler.fetch('https://x.com/elonmusk/status/2025078689872949440', ctx)
+
+    // サブツリーが存在する場合は見出しが含まれる
+    // Note: search/recent の7日制限により、古いツイートではサブツリーが取得できない場合がある
+    if (result.content.includes('## Sub tree')) {
+      expect(result.content).toMatch(/## Sub tree \d+/)
+    }
+  }, 30000)
+
+  it('metadata が指定ツイート基準である', async () => {
+    if (!hasCredentials()) {
+      console.log('Skipping: X API credentials not configured')
+      return
+    }
+
+    const ctx = { env: process.env as Record<string, string | undefined> }
+    const result = await xPostHandler.fetch('https://x.com/elonmusk/status/2025078689872949440', ctx)
+
+    expect(result.metadata?.tweetId).toBe('2025078689872949440')
+    expect(typeof result.metadata?.likeCount).toBe('number')
+    expect(typeof result.metadata?.retweetCount).toBe('number')
+    expect(typeof result.metadata?.replyCount).toBe('number')
+    expect(typeof result.metadata?.quoteCount).toBe('number')
+  }, 30000)
+})

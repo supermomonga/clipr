@@ -2,11 +2,14 @@ import { mkdir } from 'node:fs/promises'
 import { createHmac, randomBytes } from 'node:crypto'
 import type { Handler, ClipContext, ClipData } from '../types.js'
 
+// --- 型定義 ---
+
 interface TweetData {
   id: string
   text: string
   created_at: string
   author_id: string
+  conversation_id?: string
   public_metrics: {
     retweet_count: number
     reply_count: number
@@ -36,13 +39,30 @@ interface MediaData {
   alt_text?: string
 }
 
+interface Includes {
+  users?: UserData[]
+  media?: MediaData[]
+  tweets?: TweetData[]
+}
+
 interface TweetResponse {
   data: TweetData
-  includes?: {
-    users?: UserData[]
-    media?: MediaData[]
-    tweets?: TweetData[]
+  includes?: Includes
+}
+
+interface SearchResponse {
+  data?: TweetData[]
+  includes?: Includes
+  meta?: {
+    next_token?: string
+    result_count?: number
   }
+}
+
+interface TweetNode {
+  tweet: TweetData
+  author: UserData
+  children: TweetNode[]
 }
 
 interface OAuthCredentials {
@@ -52,12 +72,22 @@ interface OAuthCredentials {
   accessTokenSecret: string
 }
 
+// --- 定数 ---
+
+const TWEET_FIELDS = 'created_at,public_metrics,entities,referenced_tweets,attachments,conversation_id'
+const EXPANSIONS = 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id'
+const USER_FIELDS = 'name,username'
+const MEDIA_FIELDS = 'url,preview_image_url,type,alt_text'
+const MAX_CHAIN_LENGTH = 100
+
 const OAUTH_ENV_KEYS = [
   'CLIPR_X_API_CONSUMER_KEY',
   'CLIPR_X_API_CONSUMER_SECRET',
   'CLIPR_X_API_ACCESS_TOKEN',
   'CLIPR_X_API_ACCESS_TOKEN_SECRET',
 ] as const
+
+// --- OAuth ユーティリティ ---
 
 function getOAuthCredentials(env: Record<string, string | undefined>): OAuthCredentials | null {
   const values = OAUTH_ENV_KEYS.map((k) => env[k])
@@ -110,6 +140,127 @@ function buildOAuthHeader(method: string, url: string, params: Record<string, st
   return `OAuth ${headerParts.join(', ')}`
 }
 
+// --- 認証・API ヘルパー ---
+
+function getAuthHeader(
+  method: string,
+  apiUrl: string,
+  params: Record<string, string>,
+  oauthCreds: OAuthCredentials | null,
+  bearerToken: string | undefined,
+): string {
+  if (oauthCreds) {
+    return buildOAuthHeader(method, apiUrl, params, oauthCreds)
+  }
+  return `Bearer ${bearerToken}`
+}
+
+async function fetchTweet(
+  tweetId: string,
+  oauthCreds: OAuthCredentials | null,
+  bearerToken: string | undefined,
+): Promise<TweetResponse> {
+  const queryParams: Record<string, string> = {
+    'tweet.fields': TWEET_FIELDS,
+    expansions: EXPANSIONS,
+    'user.fields': USER_FIELDS,
+    'media.fields': MEDIA_FIELDS,
+  }
+  const params = new URLSearchParams(queryParams)
+  const apiUrl = `https://api.x.com/2/tweets/${tweetId}`
+  const authHeader = getAuthHeader('GET', apiUrl, queryParams, oauthCreds, bearerToken)
+
+  const response = await globalThis.fetch(`${apiUrl}?${params}`, {
+    headers: { Authorization: authHeader },
+  })
+
+  if (!response.ok) {
+    throw new Error(`X API エラー: ${response.status} ${response.statusText}`)
+  }
+
+  const json = (await response.json()) as TweetResponse
+  if (!json.data) throw new Error('ツイートが見つかりませんでした')
+
+  return json
+}
+
+async function searchConversationTweets(
+  conversationId: string,
+  oauthCreds: OAuthCredentials | null,
+  bearerToken: string | undefined,
+): Promise<{ tweets: TweetData[]; includes: Includes }> {
+  const allTweets: TweetData[] = []
+  const accumulatedIncludes: Includes = {}
+  let nextToken: string | undefined
+
+  do {
+    const queryParams: Record<string, string> = {
+      query: `conversation_id:${conversationId}`,
+      'tweet.fields': TWEET_FIELDS,
+      expansions: EXPANSIONS,
+      'user.fields': USER_FIELDS,
+      'media.fields': MEDIA_FIELDS,
+      max_results: '100',
+    }
+    if (nextToken) queryParams.next_token = nextToken
+
+    const params = new URLSearchParams(queryParams)
+    const apiUrl = 'https://api.x.com/2/tweets/search/recent'
+    const authHeader = getAuthHeader('GET', apiUrl, queryParams, oauthCreds, bearerToken)
+
+    const response = await globalThis.fetch(`${apiUrl}?${params}`, {
+      headers: { Authorization: authHeader },
+    })
+
+    if (!response.ok) {
+      throw new Error(`X API 検索エラー: ${response.status} ${response.statusText}`)
+    }
+
+    const json = (await response.json()) as SearchResponse
+    if (json.data) allTweets.push(...json.data)
+    mergeIncludes(accumulatedIncludes, json.includes)
+    nextToken = json.meta?.next_token
+  } while (nextToken)
+
+  return { tweets: allTweets, includes: accumulatedIncludes }
+}
+
+// --- データユーティリティ ---
+
+function mergeIncludes(accumulated: Includes, newIncludes?: Includes): void {
+  if (!newIncludes) return
+  if (newIncludes.users) {
+    const existing = new Set(accumulated.users?.map((u) => u.id))
+    for (const user of newIncludes.users) {
+      if (!existing.has(user.id)) {
+        accumulated.users = accumulated.users ?? []
+        accumulated.users.push(user)
+        existing.add(user.id)
+      }
+    }
+  }
+  if (newIncludes.media) {
+    const existing = new Set(accumulated.media?.map((m) => m.media_key))
+    for (const media of newIncludes.media) {
+      if (!existing.has(media.media_key)) {
+        accumulated.media = accumulated.media ?? []
+        accumulated.media.push(media)
+        existing.add(media.media_key)
+      }
+    }
+  }
+  if (newIncludes.tweets) {
+    const existing = new Set(accumulated.tweets?.map((t) => t.id))
+    for (const tweet of newIncludes.tweets) {
+      if (!existing.has(tweet.id)) {
+        accumulated.tweets = accumulated.tweets ?? []
+        accumulated.tweets.push(tweet)
+        existing.add(tweet.id)
+      }
+    }
+  }
+}
+
 function expandUrls(text: string, urls?: TweetData['entities']): string {
   if (!urls?.urls) return text
   let result = text
@@ -122,7 +273,7 @@ function expandUrls(text: string, urls?: TweetData['entities']): string {
 function formatTweet(
   tweet: TweetData,
   author: UserData,
-  includes?: TweetResponse['includes'],
+  includes?: Includes,
   quoteDepth = 0,
 ): string {
   const prefix = quoteDepth > 0 ? '> '.repeat(quoteDepth) : ''
@@ -174,6 +325,98 @@ function formatTweet(
   return lines.join('\n')
 }
 
+// --- スレッド・ツリー構築 ---
+
+async function traceMainThread(
+  startTweetId: string,
+  oauthCreds: OAuthCredentials | null,
+  bearerToken: string | undefined,
+): Promise<{ tweets: TweetData[]; includes: Includes }> {
+  const chain: TweetData[] = []
+  const accumulatedIncludes: Includes = {}
+  const visited = new Set<string>()
+
+  const startResponse = await fetchTweet(startTweetId, oauthCreds, bearerToken)
+  chain.push(startResponse.data)
+  mergeIncludes(accumulatedIncludes, startResponse.includes)
+  visited.add(startTweetId)
+
+  let currentTweet = startResponse.data
+  while (chain.length < MAX_CHAIN_LENGTH) {
+    const repliedToRef = currentTweet.referenced_tweets?.find((r) => r.type === 'replied_to')
+    if (!repliedToRef || visited.has(repliedToRef.id)) break
+
+    visited.add(repliedToRef.id)
+    try {
+      const parentResponse = await fetchTweet(repliedToRef.id, oauthCreds, bearerToken)
+      chain.push(parentResponse.data)
+      mergeIncludes(accumulatedIncludes, parentResponse.includes)
+      currentTweet = parentResponse.data
+    } catch {
+      break // 親ツイートが取得できない場合はここで停止
+    }
+  }
+
+  // ルート → 指定ツイートの時系列順に反転
+  chain.reverse()
+
+  return { tweets: chain, includes: accumulatedIncludes }
+}
+
+function buildReplyTree(
+  tweets: TweetData[],
+  specifiedTweetId: string,
+  includes: Includes,
+): TweetNode[] {
+  // 親ツイートID → 子ツイート配列のマップを構築
+  const childrenMap = new Map<string, TweetData[]>()
+  for (const t of tweets) {
+    const repliedTo = t.referenced_tweets?.find((r) => r.type === 'replied_to')
+    if (repliedTo) {
+      const children = childrenMap.get(repliedTo.id) ?? []
+      children.push(t)
+      childrenMap.set(repliedTo.id, children)
+    }
+  }
+
+  // 指定ツイートへの直接リプライをルートとする
+  const directReplies = childrenMap.get(specifiedTweetId) ?? []
+
+  function buildNode(tweet: TweetData): TweetNode {
+    const author = includes.users?.find((u) => u.id === tweet.author_id) ?? {
+      id: tweet.author_id,
+      name: 'Unknown',
+      username: 'unknown',
+    }
+    const children = (childrenMap.get(tweet.id) ?? [])
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      .map(buildNode)
+    return { tweet, author, children }
+  }
+
+  return directReplies
+    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    .map(buildNode)
+}
+
+function filterSubTrees(subTrees: TweetNode[], mainThreadAuthorIds: Set<string>): TweetNode[] {
+  function hasMainThreadAuthor(node: TweetNode): boolean {
+    if (mainThreadAuthorIds.has(node.tweet.author_id)) return true
+    return node.children.some(hasMainThreadAuthor)
+  }
+  return subTrees.filter(hasMainThreadAuthor)
+}
+
+function flattenTree(node: TweetNode): TweetNode[] {
+  const result: TweetNode[] = [node]
+  for (const child of node.children) {
+    result.push(...flattenTree(child))
+  }
+  return result
+}
+
+// --- ハンドラー ---
+
 const xPostHandler: Handler = {
   name: 'x-post',
   priority: 10,
@@ -206,48 +449,48 @@ const xPostHandler: Handler = {
       throw new Error('CLIPR_X_API_BEARER_TOKEN または OAuth 1.0a 環境変数（CLIPR_X_API_CONSUMER_KEY, CLIPR_X_API_CONSUMER_SECRET, CLIPR_X_API_ACCESS_TOKEN, CLIPR_X_API_ACCESS_TOKEN_SECRET）が未設定です')
     }
 
-    const queryParams: Record<string, string> = {
-      'tweet.fields': 'created_at,public_metrics,entities,referenced_tweets,attachments',
-      expansions: 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id',
-      'user.fields': 'name,username',
-      'media.fields': 'url,preview_image_url,type,alt_text',
+    // 1. メインスレッド構築
+    const { tweets: mainThreadTweets, includes: allIncludes } = await traceMainThread(tweetId, oauthCreds, bearerToken)
+
+    // 指定ツイートの取得
+    const specifiedTweet = mainThreadTweets.find((t) => t.id === tweetId)!
+    const specifiedAuthor = allIncludes.users?.find((u) => u.id === specifiedTweet.author_id)
+    if (!specifiedAuthor) throw new Error('ツイート作成者の情報が取得できませんでした')
+
+    // 2. メインスレッド参加者の author_id セット
+    const mainThreadAuthorIds = new Set(mainThreadTweets.map((t) => t.author_id))
+
+    // 3. 会話ツイート検索 & サブツリー構築
+    let subTrees: TweetNode[] = []
+    const conversationId = specifiedTweet.conversation_id ?? tweetId
+    try {
+      const { tweets: conversationTweets, includes: convIncludes } = await searchConversationTweets(
+        conversationId,
+        oauthCreds,
+        bearerToken,
+      )
+      mergeIncludes(allIncludes, convIncludes)
+
+      // メインスレッドのツイートを除外
+      const mainThreadIds = new Set(mainThreadTweets.map((t) => t.id))
+      const nonMainTweets = conversationTweets.filter((t) => !mainThreadIds.has(t.id))
+
+      // 4. サブツリー構築 & フィルタリング
+      const allSubTrees = buildReplyTree(nonMainTweets, tweetId, allIncludes)
+      subTrees = filterSubTrees(allSubTrees, mainThreadAuthorIds)
+    } catch {
+      // 検索失敗時はメインスレッドのみで続行
     }
-    const params = new URLSearchParams(queryParams)
 
-    const apiUrl = `https://api.x.com/2/tweets/${tweetId}`
-    let authHeader: string
-    if (oauthCreds) {
-      authHeader = buildOAuthHeader('GET', apiUrl, queryParams, oauthCreds)
-    } else {
-      authHeader = `Bearer ${bearerToken}`
-    }
-
-    const response = await fetch(`${apiUrl}?${params}`, {
-      headers: { Authorization: authHeader },
-    })
-
-    if (!response.ok) {
-      throw new Error(`X API エラー: ${response.status} ${response.statusText}`)
-    }
-
-    const json = (await response.json()) as TweetResponse
-    if (!json.data) throw new Error('ツイートが見つかりませんでした')
-
-    const tweet = json.data
-    const author = json.includes?.users?.find((u) => u.id === tweet.author_id)
-    if (!author) throw new Error('ツイート作成者の情報が取得できませんでした')
-
-    // attachmentsDir 配下にサブディレクトリを作成
+    // 5. メディアダウンロード（指定ツイートのみ）
     const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-post-${tweetId}` : undefined
     if (attachmentsDir) {
       await mkdir(attachmentsDir, { recursive: true })
     }
-
-    // メディアのダウンロード
-    if (attachmentsDir && tweet.attachments?.media_keys && json.includes?.media) {
-      for (let i = 0; i < tweet.attachments.media_keys.length; i++) {
-        const key = tweet.attachments.media_keys[i]
-        const media = json.includes.media.find((m) => m.media_key === key)
+    if (attachmentsDir && specifiedTweet.attachments?.media_keys && allIncludes.media) {
+      for (let i = 0; i < specifiedTweet.attachments.media_keys.length; i++) {
+        const key = specifiedTweet.attachments.media_keys[i]
+        const media = allIncludes.media.find((m) => m.media_key === key)
         if (media?.url) {
           try {
             const ext = media.url.split('.').at(-1)?.split('?')[0] ?? 'jpg'
@@ -263,21 +506,55 @@ const xPostHandler: Handler = {
       }
     }
 
-    const content = formatTweet(tweet, author, json.includes)
+    // 6. コンテンツ組み立て
+    const isSingleTweet = mainThreadTweets.length === 1 && subTrees.length === 0
+    let content: string
+
+    if (isSingleTweet) {
+      // 従来と同じ出力（見出しなし）
+      content = formatTweet(specifiedTweet, specifiedAuthor, allIncludes)
+    } else {
+      const sections: string[] = []
+
+      // Main Thread セクション
+      const mainThreadLines: string[] = ['## Main Thread', '']
+      for (let i = 0; i < mainThreadTweets.length; i++) {
+        const t = mainThreadTweets[i]
+        const a = allIncludes.users?.find((u) => u.id === t.author_id)
+        if (!a) continue
+        if (i > 0) mainThreadLines.push('', '---', '')
+        mainThreadLines.push(formatTweet(t, a, allIncludes))
+      }
+      sections.push(mainThreadLines.join('\n'))
+
+      // Sub tree セクション
+      for (let i = 0; i < subTrees.length; i++) {
+        const treeLines: string[] = [`## Sub tree ${i + 1}`, '']
+        const flattened = flattenTree(subTrees[i])
+        for (let j = 0; j < flattened.length; j++) {
+          const node = flattened[j]
+          if (j > 0) treeLines.push('', '---', '')
+          treeLines.push(formatTweet(node.tweet, node.author, allIncludes))
+        }
+        sections.push(treeLines.join('\n'))
+      }
+
+      content = sections.join('\n\n')
+    }
 
     return {
-      title: `${author.name} (@${author.username}) — ${tweet.created_at}`,
+      title: `${specifiedAuthor.name} (@${specifiedAuthor.username}) — ${specifiedTweet.created_at}`,
       content,
       filename: `x-post-${tweetId}`,
       metadata: {
-        authorName: author.name,
-        authorUsername: author.username,
+        authorName: specifiedAuthor.name,
+        authorUsername: specifiedAuthor.username,
         tweetId,
-        createdAt: tweet.created_at,
-        likeCount: tweet.public_metrics.like_count,
-        retweetCount: tweet.public_metrics.retweet_count,
-        replyCount: tweet.public_metrics.reply_count,
-        quoteCount: tweet.public_metrics.quote_count,
+        createdAt: specifiedTweet.created_at,
+        likeCount: specifiedTweet.public_metrics.like_count,
+        retweetCount: specifiedTweet.public_metrics.retweet_count,
+        replyCount: specifiedTweet.public_metrics.reply_count,
+        quoteCount: specifiedTweet.public_metrics.quote_count,
       },
     }
   },
