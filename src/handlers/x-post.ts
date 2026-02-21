@@ -1,4 +1,6 @@
 import { mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import type { Handler, ClipContext, ClipData } from '../types.js'
 
@@ -225,6 +227,36 @@ async function searchConversationTweets(
   return { tweets: allTweets, includes: accumulatedIncludes }
 }
 
+// --- メディアダウンロード ---
+
+async function downloadMedia(
+  media: MediaData,
+  attachmentsDir: string,
+): Promise<string | null> {
+  const url = media.url ?? media.preview_image_url
+  if (!url) return null
+  try {
+    const originalName = basename(new URL(url).pathname) || 'attachment.jpg'
+    let filename = originalName
+    let i = 1
+    while (existsSync(join(attachmentsDir, filename))) {
+      const dotIdx = originalName.lastIndexOf('.')
+      if (dotIdx > 0) {
+        filename = `${originalName.slice(0, dotIdx)}-${i}${originalName.slice(dotIdx)}`
+      } else {
+        filename = `${originalName}-${i}`
+      }
+      i++
+    }
+    const res = await globalThis.fetch(url)
+    if (!res.ok) return null
+    await Bun.write(join(attachmentsDir, filename), await res.arrayBuffer())
+    return join(attachmentsDir, filename)
+  } catch {
+    return null
+  }
+}
+
 // --- データユーティリティ ---
 
 function mergeIncludes(accumulated: Includes, newIncludes?: Includes): void {
@@ -275,6 +307,7 @@ function formatTweet(
   author: UserData,
   includes?: Includes,
   quoteDepth = 0,
+  mediaPathMap?: Map<string, string>,
 ): string {
   const prefix = quoteDepth > 0 ? '> '.repeat(quoteDepth) : ''
   const lines: string[] = []
@@ -302,9 +335,12 @@ function formatTweet(
   if (tweet.attachments?.media_keys && includes?.media) {
     for (const key of tweet.attachments.media_keys) {
       const media = includes.media.find((m) => m.media_key === key)
-      if (media?.url) {
-        lines.push(prefix)
-        lines.push(`${prefix}![${media.alt_text ?? ''}](${media.url})`)
+      if (media) {
+        const src = mediaPathMap?.get(key) ?? media.url ?? media.preview_image_url
+        if (src) {
+          lines.push(prefix)
+          lines.push(`${prefix}![${media.alt_text ?? ''}](${src})`)
+        }
       }
     }
   }
@@ -317,7 +353,7 @@ function formatTweet(
       if (quotedAuthor) {
         lines.push(prefix)
         lines.push(`${prefix}> 引用:`)
-        lines.push(formatTweet(quotedTweet, quotedAuthor, includes, quoteDepth + 1))
+        lines.push(formatTweet(quotedTweet, quotedAuthor, includes, quoteDepth + 1, mediaPathMap))
       }
     }
   }
@@ -482,25 +518,16 @@ const xPostHandler: Handler = {
       // 検索失敗時はメインスレッドのみで続行
     }
 
-    // 5. メディアダウンロード（指定ツイートのみ）
+    // 5. メディアダウンロード（全ツイートのメディアを一括ダウンロード）
     const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-post-${tweetId}` : undefined
+    const mediaPathMap = new Map<string, string>() // media_key → local path
     if (attachmentsDir) {
       await mkdir(attachmentsDir, { recursive: true })
-    }
-    if (attachmentsDir && specifiedTweet.attachments?.media_keys && allIncludes.media) {
-      for (let i = 0; i < specifiedTweet.attachments.media_keys.length; i++) {
-        const key = specifiedTweet.attachments.media_keys[i]
-        const media = allIncludes.media.find((m) => m.media_key === key)
-        if (media?.url) {
-          try {
-            const ext = media.url.split('.').at(-1)?.split('?')[0] ?? 'jpg'
-            const localPath = `${attachmentsDir}/x-post-${tweetId}-${i + 1}.${ext}`
-            const res = await globalThis.fetch(media.url)
-            if (res.ok) {
-              await Bun.write(localPath, await res.arrayBuffer())
-            }
-          } catch {
-            // ダウンロード失敗は無視
+      if (allIncludes.media) {
+        for (const media of allIncludes.media) {
+          const localPath = await downloadMedia(media, attachmentsDir)
+          if (localPath) {
+            mediaPathMap.set(media.media_key, localPath)
           }
         }
       }
@@ -512,7 +539,7 @@ const xPostHandler: Handler = {
 
     if (isSingleTweet) {
       // 従来と同じ出力（見出しなし）
-      content = formatTweet(specifiedTweet, specifiedAuthor, allIncludes)
+      content = formatTweet(specifiedTweet, specifiedAuthor, allIncludes, 0, mediaPathMap)
     } else {
       const sections: string[] = []
 
@@ -523,7 +550,7 @@ const xPostHandler: Handler = {
         const a = allIncludes.users?.find((u) => u.id === t.author_id)
         if (!a) continue
         if (i > 0) mainThreadLines.push('', '---', '')
-        mainThreadLines.push(formatTweet(t, a, allIncludes))
+        mainThreadLines.push(formatTweet(t, a, allIncludes, 0, mediaPathMap))
       }
       sections.push(mainThreadLines.join('\n'))
 
@@ -534,7 +561,7 @@ const xPostHandler: Handler = {
         for (let j = 0; j < flattened.length; j++) {
           const node = flattened[j]
           if (j > 0) treeLines.push('', '---', '')
-          treeLines.push(formatTweet(node.tweet, node.author, allIncludes))
+          treeLines.push(formatTweet(node.tweet, node.author, allIncludes, 0, mediaPathMap))
         }
         sections.push(treeLines.join('\n'))
       }
@@ -555,6 +582,9 @@ const xPostHandler: Handler = {
         retweetCount: specifiedTweet.public_metrics.retweet_count,
         replyCount: specifiedTweet.public_metrics.reply_count,
         quoteCount: specifiedTweet.public_metrics.quote_count,
+        mediaUrls: specifiedTweet.attachments?.media_keys
+          ?.map((key) => allIncludes.media?.find((m) => m.media_key === key)?.url)
+          .filter(Boolean) ?? [],
       },
     }
   },
