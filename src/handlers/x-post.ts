@@ -519,7 +519,7 @@ const xPostHandler: Handler = {
     }
 
     // 5. メディアダウンロード（全ツイートのメディアを一括ダウンロード）
-    const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-post-${tweetId}` : undefined
+    const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-${tweetId}-${specifiedAuthor.username}` : undefined
     const mediaPathMap = new Map<string, string>() // media_key → local path
     if (attachmentsDir) {
       await mkdir(attachmentsDir, { recursive: true })
@@ -572,7 +572,7 @@ const xPostHandler: Handler = {
     return {
       title: `${specifiedAuthor.name} (@${specifiedAuthor.username}) — ${specifiedTweet.created_at}`,
       content,
-      filename: `x-post-${tweetId}`,
+      filename: `x-${tweetId}-${specifiedAuthor.username}`,
       metadata: {
         authorName: specifiedAuthor.name,
         authorUsername: specifiedAuthor.username,
