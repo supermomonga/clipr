@@ -219,6 +219,11 @@ const noteHandler: Handler = {
           return `\n\n\`\`\`\n${text}\n\`\`\`\n\n`
         },
       })
+      // 取り消し線: <s> タグを ~~ 記法に変換
+      turndown.addRule('strikethrough', {
+        filter: ['s', 'del', 'strike'],
+        replacement: (content) => `~~${content}~~`,
+      })
       let content = article?.content ? turndown.turndown(article.content) : ''
 
       // Readability が絶対 URL 化したローカルパスを元に戻す
