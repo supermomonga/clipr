@@ -29,8 +29,13 @@ program
     }
   })
 
-program
-  .command('list-handlers')
+// handler グループ
+const handler = program
+  .command('handler')
+  .description('ハンドラー関連のコマンド')
+
+handler
+  .command('list')
   .description('利用可能なハンドラー一覧を表示する')
   .action(async () => {
     try {
@@ -41,8 +46,9 @@ program
     }
   })
 
-program
-  .command('test-handler <url>')
+handler
+  .command('test')
+  .argument('<url>', 'テストするURL')
   .description('指定URLに対するハンドラー選択プロセスを表示する')
   .action(async (url: string) => {
     try {
@@ -53,8 +59,13 @@ program
     }
   })
 
-program
-  .command('list-templates')
+// template グループ
+const template = program
+  .command('template')
+  .description('テンプレート関連のコマンド')
+
+template
+  .command('list')
   .description('利用可能なテンプレート一覧を表示する')
   .action(async () => {
     try {

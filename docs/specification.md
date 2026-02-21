@@ -49,8 +49,9 @@ clipr <subcommand> [arguments] [options]
 | サブコマンド | 説明 |
 |---|---|
 | `clip <url>` | URL の内容を取得して Markdown を出力する（メインコマンド） |
-| `list-handlers` | 利用可能なハンドラー一覧を表示する |
-| `list-templates` | 利用可能なテンプレート一覧を表示する |
+| `handler list` | 利用可能なハンドラー一覧を表示する |
+| `handler test <url>` | 指定URLに対するハンドラー選択プロセスを表示する |
+| `template list` | 利用可能なテンプレート一覧を表示する |
 
 ---
 
@@ -101,7 +102,7 @@ clipr clip https://x.com/user/status/123456789 --name tweet --attachments ./_att
 
 ---
 
-### `clipr list-handlers`
+### `clipr handler list`
 
 登録されているすべてのハンドラーを一覧表示する。各ハンドラーの `status` も合わせて出力する。
 
@@ -599,8 +600,9 @@ src/
 ├── index.ts              # CLI エントリーポイント（Commander.js）
 ├── commands/
 │   ├── clip.ts           # clip サブコマンド
-│   ├── list-handlers.ts  # list-handlers サブコマンド
-│   └── list-templates.ts # list-templates サブコマンド
+│   ├── list-handlers.ts  # handler list サブコマンド
+│   ├── test-handler.ts   # handler test サブコマンド
+│   └── list-templates.ts # template list サブコマンド
 ├── handlers/
 │   ├── index.ts          # ハンドラー探索・選択ロジック
 │   ├── generic.ts        # 汎用ハンドラー（Playwright + Readability）
@@ -643,7 +645,7 @@ src/
 
 ## 将来的な拡張（スコープ外）
 
-- `clipr list-templates` / `clipr list-handlers` コマンドの実装
+- `clipr template list` / `clipr handler list` コマンドの実装
 - GitHub Issue / Pull Request ハンドラー
 - stdin からの URL 読み込み（パイプ対応）
 - 設定ファイル（`~/.config/clipr/config.toml`）のサポート

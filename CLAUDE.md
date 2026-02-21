@@ -18,6 +18,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```sh
 # 開発・実行
 bun run src/index.ts clip <url>
+bun run src/index.ts handler list
+bun run src/index.ts handler test <url>
+bun run src/index.ts template list
 
 # ビルド（シングルバイナリ生成）
 bun build --compile --target=bun src/index.ts --outfile clipr
@@ -37,8 +40,9 @@ src/
 ├── types.ts              # 共通型定義（Handler, ClipData, ClipContext）
 ├── commands/
 │   ├── clip.ts           # clip サブコマンド（メイン機能）
-│   ├── list-handlers.ts  # list-handlers サブコマンド
-│   └── list-templates.ts # list-templates サブコマンド
+│   ├── list-handlers.ts  # handler list サブコマンド
+│   ├── test-handler.ts   # handler test サブコマンド
+│   └── list-templates.ts # template list サブコマンド
 ├── handlers/
 │   ├── index.ts          # ハンドラー探索・選択ロジック
 │   ├── generic.ts        # 汎用ハンドラー（Playwright + Readability）
