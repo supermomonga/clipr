@@ -15,12 +15,15 @@ const noteHandler: Handler = {
     const { JSDOM, VirtualConsole } = await import('jsdom')
     const TurndownService = (await import('turndown')).default
 
+    ctx.logger.info('ブラウザを起動中...')
     const browser = await chromium.launch({ headless: true })
     try {
       const page = await browser.newPage()
+      ctx.logger.info('ページを読み込み中...')
       await page.goto(url, { waitUntil: 'networkidle' })
 
       // note.com は遅延読み込みがあるため、ページ末尾までスクロール
+      ctx.logger.info('ページをスクロール中...')
       await page.evaluate(async () => {
         const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
         let lastHeight = 0
@@ -97,6 +100,7 @@ const noteHandler: Handler = {
         }
 
         // 1. note.com ホスティング画像をダウンロードして src をローカルパスに置換
+        ctx.logger.info('画像をダウンロード中...')
         for (const img of [...doc.querySelectorAll('img')]) {
           const src = img.getAttribute('src')
           if (!src?.includes('assets.st-note.com')) continue
@@ -127,6 +131,7 @@ const noteHandler: Handler = {
         }
 
         // 2. YouTube 埋め込みをサムネイル画像＋リンクに置換
+        ctx.logger.info('YouTube サムネイルを取得中...')
         for (const iframe of [...doc.querySelectorAll('iframe[src*="youtube.com/embed"]')]) {
           try {
             const iframeSrc = iframe.getAttribute('src')!
@@ -168,6 +173,7 @@ const noteHandler: Handler = {
         }
 
         // 4. blockquote.twitter-tweet を twitter-snap 画像に置換
+        ctx.logger.info('Twitter 埋め込みを処理中...')
         for (const blockquote of [...doc.querySelectorAll('blockquote.twitter-tweet')]) {
           let tweetUrl: string | null = null
           let tweetId: string | null = null
@@ -201,10 +207,12 @@ const noteHandler: Handler = {
       }
 
       // Readability で本文抽出（加工済み DOM を使う）
+      ctx.logger.info('本文を抽出中...')
       const reader = new Readability(doc)
       const article = reader.parse()
 
       // HTML → Markdown 変換
+      ctx.logger.info('Markdown に変換中...')
       const turndown = new TurndownService({
         headingStyle: 'atx',
         bulletListMarker: '-',

@@ -486,6 +486,7 @@ const xPostHandler: Handler = {
     }
 
     // 1. メインスレッド構築
+    ctx.logger.info('メインスレッドを構築中...')
     const { tweets: mainThreadTweets, includes: allIncludes } = await traceMainThread(tweetId, oauthCreds, bearerToken)
 
     // 指定ツイートの取得
@@ -500,6 +501,7 @@ const xPostHandler: Handler = {
     let subTrees: TweetNode[] = []
     const conversationId = specifiedTweet.conversation_id ?? tweetId
     try {
+      ctx.logger.info('会話ツイートを検索中...')
       const { tweets: conversationTweets, includes: convIncludes } = await searchConversationTweets(
         conversationId,
         oauthCreds,
@@ -524,9 +526,11 @@ const xPostHandler: Handler = {
     if (attachmentsDir) {
       await mkdir(attachmentsDir, { recursive: true })
       if (allIncludes.media) {
+        ctx.logger.info('メディアをダウンロード中...')
         for (const media of allIncludes.media) {
           const localPath = await downloadMedia(media, attachmentsDir)
           if (localPath) {
+            ctx.logger.debug(`メディアダウンロード完了: ${localPath}`)
             mediaPathMap.set(media.media_key, localPath)
           }
         }
@@ -534,6 +538,7 @@ const xPostHandler: Handler = {
     }
 
     // 6. コンテンツ組み立て
+    ctx.logger.info('コンテンツを生成中...')
     const isSingleTweet = mainThreadTweets.length === 1 && subTrees.length === 0
     let content: string
 

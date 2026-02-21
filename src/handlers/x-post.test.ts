@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
+import type { Logger } from '../types.js'
 import xPostHandler from './x-post.js'
+
+const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return noopLogger } }
 
 const OAUTH_ENV_KEYS = [
   'CLIPR_X_API_CONSUMER_KEY',
@@ -79,12 +82,12 @@ describe('xPostHandler.status', () => {
 
 describe('xPostHandler.fetch()', () => {
   it('不正な URL はエラーを投げる', async () => {
-    const ctx = { env: { CLIPR_X_API_BEARER_TOKEN: 'test-token' } }
+    const ctx = { env: { CLIPR_X_API_BEARER_TOKEN: 'test-token' }, logger: noopLogger }
     await expect(xPostHandler.fetch('https://x.com/user', ctx)).rejects.toThrow('Invalid tweet URL')
   })
 
   it('認証情報未設定時はエラーを投げる', async () => {
-    const ctx = { env: {} }
+    const ctx = { env: {}, logger: noopLogger }
     await expect(xPostHandler.fetch('https://x.com/user/status/123', ctx)).rejects.toThrow(
       'CLIPR_X_API_BEARER_TOKEN',
     )
@@ -107,7 +110,7 @@ describe('xPostHandler.fetch() - リプライツリー統合テスト', () => {
       return
     }
 
-    const ctx = { env: process.env as Record<string, string | undefined> }
+    const ctx = { env: process.env as Record<string, string | undefined>, logger: noopLogger }
     const result = await xPostHandler.fetch('https://x.com/elonmusk/status/2025078689872949440', ctx)
 
     // メインスレッドが構築されている（リプライチェーンに属するツイートの場合）
@@ -125,7 +128,7 @@ describe('xPostHandler.fetch() - リプライツリー統合テスト', () => {
       return
     }
 
-    const ctx = { env: process.env as Record<string, string | undefined> }
+    const ctx = { env: process.env as Record<string, string | undefined>, logger: noopLogger }
     const result = await xPostHandler.fetch('https://x.com/elonmusk/status/2025078689872949440', ctx)
 
     // サブツリーが存在する場合は見出しが含まれる
@@ -141,7 +144,7 @@ describe('xPostHandler.fetch() - リプライツリー統合テスト', () => {
       return
     }
 
-    const ctx = { env: process.env as Record<string, string | undefined> }
+    const ctx = { env: process.env as Record<string, string | undefined>, logger: noopLogger }
     const result = await xPostHandler.fetch('https://x.com/elonmusk/status/2025078689872949440', ctx)
 
     expect(result.metadata?.tweetId).toBe('2025078689872949440')

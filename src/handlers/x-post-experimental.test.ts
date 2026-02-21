@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'bun:test'
+import type { Logger } from '../types.js'
 import xPostExperimentalHandler from './x-post-experimental.js'
 
-const ctx = { env: {} }
+const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return noopLogger } }
+const ctx = { env: {}, logger: noopLogger }
 
 describe('xPostExperimentalHandler.match()', () => {
   it.each([

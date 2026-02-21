@@ -28,6 +28,7 @@ const githubRepoHandler: Handler = {
       headers.Authorization = `Bearer ${ctx.env.CLIPR_GITHUB_TOKEN}`
     }
 
+    ctx.logger.info('GitHub API からリポジトリ情報を取得中...')
     const [repoRes, readmeRes] = await Promise.all([
       fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers }),
       fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, {
@@ -56,6 +57,7 @@ const githubRepoHandler: Handler = {
       name: string
     }
 
+    if (readmeRes.ok) ctx.logger.debug('README を取得しました')
     const readmeContent = readmeRes.ok ? await readmeRes.text() : ''
 
     return {

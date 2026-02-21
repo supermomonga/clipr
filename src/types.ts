@@ -3,9 +3,20 @@ export interface Status {
   reason?: string
 }
 
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
+
+export interface Logger {
+  debug(message: string): void
+  info(message: string): void
+  warn(message: string): void
+  error(message: string): void
+  child(prefix: string): Logger
+}
+
 export interface ClipContext {
   env: Record<string, string | undefined>
   attachmentsDir?: string
+  logger: Logger
 }
 
 export interface ClipData {

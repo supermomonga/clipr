@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createLogger } from '../logger.js'
 import { selectHandler } from '../handlers/index.js'
 import { renderTemplate } from '../templates/index.js'
-import type { ClipContext } from '../types.js'
+import type { ClipContext, LogLevel } from '../types.js'
 
 interface ClipOptions {
   template?: string
@@ -11,6 +12,8 @@ interface ClipOptions {
   attachments: string
   stdout?: boolean
   verbose?: boolean
+  silent?: boolean
+  logLevel?: string
 }
 
 function sanitizeFilename(title: string): string {
@@ -23,21 +26,22 @@ function sanitizeFilename(title: string): string {
 }
 
 export async function clip(url: string, options: ClipOptions): Promise<void> {
+  const level = (options.verbose ? 'debug' : (options.logLevel ?? 'info')) as LogLevel
+  const logger = createLogger({ level, silent: options.silent ?? false })
+
   const ctx: ClipContext = {
     env: process.env as Record<string, string | undefined>,
     attachmentsDir: options.attachments,
+    logger,
   }
 
-  if (options.verbose) {
-    process.stderr.write(`[clipr] URL: ${url}\n`)
-  }
+  logger.debug(`URL: ${url}`)
 
   const handler = await selectHandler(url)
 
-  if (options.verbose) {
-    process.stderr.write(`[clipr] ハンドラー: ${handler.name}\n`)
-  }
+  logger.debug(`ハンドラー: ${handler.name}`)
 
+  ctx.logger = logger.child(handler.name)
   const clipData = await handler.fetch(url, ctx)
   const clippedAt = new Date().toISOString()
 
@@ -60,8 +64,6 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
     const dir = options.outputDir ?? '.'
     const filePath = join(dir, `${filename}.md`)
     await writeFile(filePath, rendered, 'utf-8')
-    if (options.verbose) {
-      process.stderr.write(`[clipr] 保存先: ${filePath}\n`)
-    }
+    logger.debug(`保存先: ${filePath}`)
   }
 }

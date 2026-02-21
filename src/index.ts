@@ -21,7 +21,9 @@ program
   .option('--attachments <dir>', '添付ファイルの保存先ディレクトリ', '_attachments')
   .option('--stdout', 'ファイル保存せずstdoutに出力する')
   .option('--verbose', 'デバッグ情報をstderrに出力する')
-  .action(async (url: string, options: { template?: string; name?: string; outputDir?: string; attachments: string; stdout?: boolean; verbose?: boolean }) => {
+  .option('--silent', 'ログ出力を全て抑制する')
+  .option('--log-level <level>', 'ログレベル (debug, info, warn, error)', 'info')
+  .action(async (url: string, options: { template?: string; name?: string; outputDir?: string; attachments: string; stdout?: boolean; verbose?: boolean; silent?: boolean; logLevel: string }) => {
     try {
       await clip(url, options)
     } catch (err) {

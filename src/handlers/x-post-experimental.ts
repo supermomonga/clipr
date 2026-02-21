@@ -207,6 +207,7 @@ const xPostExperimentalHandler: Handler = {
     if (!tweetIdMatch) throw new Error(`Invalid tweet URL: ${url}`)
     const tweetId = tweetIdMatch[1]
 
+    ctx.logger.info('Twitter API クライアントを初期化中...')
     const api = new TwitterOpenApi()
     const authToken = ctx.env.CLIPR_X_AUTH_TOKEN
     const ct0 = ctx.env.CLIPR_X_CT0
@@ -217,12 +218,15 @@ const xPostExperimentalHandler: Handler = {
         : await api.getGuestClient()
 
     const isAuthenticated = !!(authToken && ct0)
+    ctx.logger.debug(`認証モード: ${isAuthenticated ? 'Cookie認証' : 'ゲスト'}`)
     let focal: TweetApiUtilsData | undefined
     let allData: TweetApiUtilsData[] = []
 
+    ctx.logger.info(`ツイート ${tweetId} を取得中...`)
     if (isAuthenticated) {
       const response = await client.getTweetApi().getTweetDetail({ focalTweetId: tweetId })
       allData = response.data.data
+      ctx.logger.debug(`getTweetDetail: ${allData.length} 件のツイートを取得`)
       focal = allData.find((t) => t.tweet.restId === tweetId)
     } else {
       const response = await client.getDefaultApi().getTweetResultByRestId({ tweetId })
@@ -237,6 +241,7 @@ const xPostExperimentalHandler: Handler = {
 
     const authorScreenName = focal.user.legacy.screenName
     const authorName = focal.user.legacy.name
+    ctx.logger.debug(`ツイート取得完了: @${authorScreenName}`)
 
     // attachmentsDir 配下に記事名サブディレクトリを作成
     const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-exp-${tweetId}-${authorScreenName}` : undefined
@@ -247,11 +252,13 @@ const xPostExperimentalHandler: Handler = {
     // 1. メインスレッド構築
     let mainThread: TweetApiUtilsData[]
     if (isAuthenticated) {
+      ctx.logger.info('メインスレッドを構築中...')
       // 親チェーン（ルート → focal）
       mainThread = buildMainThread(allData, tweetId)
       // focal 以下の同一著者セルフリプライを追加
       const selfReplies = collectAuthorSelfReplies(focal, authorScreenName)
       mainThread.push(...selfReplies)
+      ctx.logger.debug(`メインスレッド: ${mainThread.length} 件のツイート`)
     } else {
       mainThread = [focal]
     }
@@ -259,38 +266,53 @@ const xPostExperimentalHandler: Handler = {
     // 2. サブツリー構築（認証モードのみ）
     let subTrees: TweetApiUtilsData[][] = []
     if (isAuthenticated) {
+      ctx.logger.info('サブツリーを構築中...')
       const mainThreadScreenNames = new Set(mainThread.map((d) => d.user.legacy.screenName))
       subTrees = collectSubTrees(focal, mainThreadScreenNames)
+      ctx.logger.debug(`サブツリー: ${subTrees.length} 件`)
     }
 
     // 3. コンテンツ組み立て
     const isSingleTweet = mainThread.length === 1 && subTrees.length === 0
+    ctx.logger.info(`コンテンツを生成中...（${isSingleTweet ? '単一ツイート' : `スレッド: ${mainThread.length} 件 + サブツリー: ${subTrees.length} 件`}）`)
     let content: string
 
     if (isSingleTweet) {
       // 単一ツイート：見出しなし
+      ctx.logger.info(`ツイート ${tweetId} をフォーマット中...`)
       content = await formatPost(focal, 0, attachmentsDir)
       if (attachmentsDir) {
+        ctx.logger.info(`スナップショットを取得中: ${tweetId}...`)
         const snap = await snapTweet(tweetId, authorScreenName, attachmentsDir)
         if (snap) {
+          ctx.logger.debug(`スナップショット取得完了: ${tweetId}`)
           content += '\n\n---\n\n' + snap
+        } else {
+          ctx.logger.warn(`スナップショット取得失敗: ${tweetId}`)
         }
       }
     } else {
       const sections: string[] = []
 
       // Main Thread セクション
+      ctx.logger.info('メインスレッドをフォーマット中...')
       const mainThreadLines: string[] = ['## Main Thread', '']
       for (let i = 0; i < mainThread.length; i++) {
+        const t = mainThread[i]
+        ctx.logger.debug(`ツイート ${i + 1}/${mainThread.length} をフォーマット中: ${t.tweet.restId}`)
         if (i > 0) mainThreadLines.push('', '---', '')
         mainThreadLines.push(await formatPost(mainThread[i], 0, attachmentsDir))
       }
       if (attachmentsDir) {
+        ctx.logger.info(`メインスレッドのスナップショットを取得中（${mainThread.length} 件）...`)
         const snaps: string[] = []
-        for (const t of mainThread) {
+        for (let i = 0; i < mainThread.length; i++) {
+          const t = mainThread[i]
+          ctx.logger.debug(`スナップショット ${i + 1}/${mainThread.length}: ${t.tweet.restId}`)
           const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
           if (snap) snaps.push(snap)
         }
+        ctx.logger.debug(`スナップショット取得完了: ${snaps.length}/${mainThread.length} 件成功`)
         if (snaps.length > 0) {
           mainThreadLines.push('', '---', '', ...snaps)
         }
@@ -299,18 +321,24 @@ const xPostExperimentalHandler: Handler = {
 
       // Sub tree セクション
       for (let i = 0; i < subTrees.length; i++) {
+        ctx.logger.info(`サブツリー ${i + 1}/${subTrees.length} をフォーマット中...`)
         const treeLines: string[] = [`## Sub tree ${i + 1}`, '']
         const flattened = subTrees[i]
         for (let j = 0; j < flattened.length; j++) {
+          ctx.logger.debug(`ツイート ${j + 1}/${flattened.length} をフォーマット中: ${flattened[j].tweet.restId}`)
           if (j > 0) treeLines.push('', '---', '')
           treeLines.push(await formatPost(flattened[j], 0, attachmentsDir))
         }
         if (attachmentsDir) {
+          ctx.logger.info(`サブツリー ${i + 1} のスナップショットを取得中（${flattened.length} 件）...`)
           const snaps: string[] = []
-          for (const t of flattened) {
+          for (let k = 0; k < flattened.length; k++) {
+            const t = flattened[k]
+            ctx.logger.debug(`スナップショット ${k + 1}/${flattened.length}: ${t.tweet.restId}`)
             const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
             if (snap) snaps.push(snap)
           }
+          ctx.logger.debug(`スナップショット取得完了: ${snaps.length}/${flattened.length} 件成功`)
           if (snaps.length > 0) {
             treeLines.push('', '---', '', ...snaps)
           }

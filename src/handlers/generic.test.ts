@@ -1,5 +1,7 @@
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test'
-import type { ClipContext } from '../types.js'
+import type { ClipContext, Logger } from '../types.js'
+
+const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return noopLogger } }
 
 describe('generic handler', () => {
   describe('match()', () => {
@@ -57,7 +59,7 @@ describe('generic handler', () => {
 
       // Re-import after mocking
       const genericHandler = (await import('./generic.js')).default
-      const ctx: ClipContext = { env: {} }
+      const ctx: ClipContext = { env: {}, logger: noopLogger }
 
       const result = await genericHandler.fetch('https://example.com', ctx)
 
