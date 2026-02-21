@@ -1,11 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
 import { selectHandler } from './index.js'
 
+const OAUTH_ENV_KEYS = [
+  'CLIPR_X_API_CONSUMER_KEY',
+  'CLIPR_X_API_CONSUMER_SECRET',
+  'CLIPR_X_API_ACCESS_TOKEN',
+  'CLIPR_X_API_ACCESS_TOKEN_SECRET',
+] as const
+
 describe('selectHandler()', () => {
   let savedApiToken: string | undefined
+  const savedOAuth: Record<string, string | undefined> = {}
 
   beforeEach(() => {
     savedApiToken = process.env.CLIPR_X_API_BEARER_TOKEN
+    for (const key of OAUTH_ENV_KEYS) {
+      savedOAuth[key] = process.env[key]
+    }
     // x-post を有効化するためにトークンを設定
     process.env.CLIPR_X_API_BEARER_TOKEN = 'test-token'
   })
@@ -13,6 +24,10 @@ describe('selectHandler()', () => {
   afterEach(() => {
     if (savedApiToken !== undefined) process.env.CLIPR_X_API_BEARER_TOKEN = savedApiToken
     else delete process.env.CLIPR_X_API_BEARER_TOKEN
+    for (const key of OAUTH_ENV_KEYS) {
+      if (savedOAuth[key] !== undefined) process.env[key] = savedOAuth[key]
+      else delete process.env[key]
+    }
   })
 
   it('x.com の URL は x-post ハンドラーを選択する（公式API利用可能時）', async () => {
@@ -27,6 +42,7 @@ describe('selectHandler()', () => {
 
   it('x-post が利用不可の場合、x-post-experimental にフォールバックする', async () => {
     delete process.env.CLIPR_X_API_BEARER_TOKEN
+    for (const key of OAUTH_ENV_KEYS) delete process.env[key]
     const handler = await selectHandler('https://x.com/user/status/123456789')
     expect(handler.name).toBe('x-post-experimental')
   })

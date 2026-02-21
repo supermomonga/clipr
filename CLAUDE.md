@@ -104,7 +104,13 @@ Handlebars（`.hbs`）を使用。テンプレート変数：`title`, `url`, `co
 
 | 変数 | 用途 | 必須 |
 |---|---|---|
-| `CLIPR_X_BEARER_TOKEN` | X API v2 Bearer Token | `x-tweet` ハンドラーに必須 |
+| `CLIPR_X_API_BEARER_TOKEN` | X API v2 Bearer Token | `x-post` ハンドラー（OAuth 未設定時に必須） |
+| `CLIPR_X_API_CONSUMER_KEY` | OAuth 1.0a Consumer Key | `x-post` ハンドラー（OAuth 使用時に必須） |
+| `CLIPR_X_API_CONSUMER_SECRET` | OAuth 1.0a Consumer Secret | `x-post` ハンドラー（OAuth 使用時に必須） |
+| `CLIPR_X_API_ACCESS_TOKEN` | OAuth 1.0a Access Token | `x-post` ハンドラー（OAuth 使用時に必須） |
+| `CLIPR_X_API_ACCESS_TOKEN_SECRET` | OAuth 1.0a Access Token Secret | `x-post` ハンドラー（OAuth 使用時に必須） |
 | `CLIPR_GITHUB_TOKEN` | GitHub PAT | `github-repo` ハンドラーで任意（レートリミット緩和） |
+
+認証方式の優先順位: OAuth 1.0a 環境変数が4つ全てセットされていれば OAuth 1.0a を使用、なければ Bearer Token にフォールバック。
 
 `.env` の自動読み込みは行わない。

@@ -246,7 +246,7 @@ URL が与えられた際、マッチするハンドラーが選ばれて実行�
 
 ---
 
-### X（Twitter）ツイートハンドラー（`x-tweet`）
+### X（Twitter）ツイートハンドラー（`x-post`）
 
 X のツイート URL からツイート内容を X API v2 で取得する。
 
@@ -255,13 +255,21 @@ X のツイート URL からツイート内容を X API v2 で取得する。
 - `https://x.com/*/status/*`
 - `https://twitter.com/*/status/*`
 
+#### 認証方式
+
+OAuth 1.0a（ユーザー認証）と Bearer Token（App-only 認証）の2方式に対応。OAuth 1.0a の4環境変数が全てセットされていれば OAuth 1.0a を優先使用し、なければ Bearer Token にフォールバックする。OAuth 1.0a ではフォロー中の非公開アカウント（鍵アカ）のツイートも取得可能。
+
 #### 必要な環境変数
 
 | 環境変数 | 説明 |
 |---|---|
-| `CLIPR_X_BEARER_TOKEN` | X API v2 の Bearer Token |
+| `CLIPR_X_API_BEARER_TOKEN` | X API v2 の Bearer Token（App-only 認証） |
+| `CLIPR_X_API_CONSUMER_KEY` | OAuth 1.0a Consumer Key |
+| `CLIPR_X_API_CONSUMER_SECRET` | OAuth 1.0a Consumer Secret |
+| `CLIPR_X_API_ACCESS_TOKEN` | OAuth 1.0a Access Token |
+| `CLIPR_X_API_ACCESS_TOKEN_SECRET` | OAuth 1.0a Access Token Secret |
 
-`CLIPR_X_BEARER_TOKEN` が未設定の場合、`status.available` は `false` になり、このハンドラーはスキップされる。
+OAuth 4変数または Bearer Token のいずれかが設定されていれば `status.available` は `true`。すべて未設定の場合はスキップされる。
 
 #### `metadata` の内容
 
@@ -586,7 +594,11 @@ interface ClipData {
 
 | 環境変数 | 用途 |
 |---|---|
-| `CLIPR_X_BEARER_TOKEN` | X API v2 Bearer Token |
+| `CLIPR_X_API_BEARER_TOKEN` | X API v2 Bearer Token（App-only 認証） |
+| `CLIPR_X_API_CONSUMER_KEY` | OAuth 1.0a Consumer Key |
+| `CLIPR_X_API_CONSUMER_SECRET` | OAuth 1.0a Consumer Secret |
+| `CLIPR_X_API_ACCESS_TOKEN` | OAuth 1.0a Access Token |
+| `CLIPR_X_API_ACCESS_TOKEN_SECRET` | OAuth 1.0a Access Token Secret |
 | `CLIPR_GITHUB_TOKEN` | GitHub Personal Access Token |
 
 カスタムハンドラーは `ctx.env` 経由で任意の環境変数にアクセスできる。

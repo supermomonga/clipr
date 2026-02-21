@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises'
+import { createHmac, randomBytes } from 'node:crypto'
 import type { Handler, ClipContext, ClipData } from '../types.js'
 
 interface TweetData {
@@ -42,6 +43,71 @@ interface TweetResponse {
     media?: MediaData[]
     tweets?: TweetData[]
   }
+}
+
+interface OAuthCredentials {
+  consumerKey: string
+  consumerSecret: string
+  accessToken: string
+  accessTokenSecret: string
+}
+
+const OAUTH_ENV_KEYS = [
+  'CLIPR_X_API_CONSUMER_KEY',
+  'CLIPR_X_API_CONSUMER_SECRET',
+  'CLIPR_X_API_ACCESS_TOKEN',
+  'CLIPR_X_API_ACCESS_TOKEN_SECRET',
+] as const
+
+function getOAuthCredentials(env: Record<string, string | undefined>): OAuthCredentials | null {
+  const values = OAUTH_ENV_KEYS.map((k) => env[k])
+  if (values.some((v) => !v)) return null
+  return {
+    consumerKey: values[0]!,
+    consumerSecret: values[1]!,
+    accessToken: values[2]!,
+    accessTokenSecret: values[3]!,
+  }
+}
+
+function percentEncode(str: string): string {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
+function generateNonce(): string {
+  return randomBytes(16).toString('hex')
+}
+
+function buildOAuthHeader(method: string, url: string, params: Record<string, string>, creds: OAuthCredentials): string {
+  const oauthParams: Record<string, string> = {
+    oauth_consumer_key: creds.consumerKey,
+    oauth_nonce: generateNonce(),
+    oauth_signature_method: 'HMAC-SHA1',
+    oauth_timestamp: Math.floor(Date.now() / 1000).toString(),
+    oauth_token: creds.accessToken,
+    oauth_version: '1.0',
+  }
+
+  // 全パラメータを結合してソート
+  const allParams = { ...params, ...oauthParams }
+  const sortedKeys = Object.keys(allParams).sort()
+  const paramString = sortedKeys.map((k) => `${percentEncode(k)}=${percentEncode(allParams[k])}`).join('&')
+
+  // 署名ベース文字列
+  const baseString = `${method.toUpperCase()}&${percentEncode(url)}&${percentEncode(paramString)}`
+
+  // 署名キー
+  const signingKey = `${percentEncode(creds.consumerSecret)}&${percentEncode(creds.accessTokenSecret)}`
+
+  // HMAC-SHA1 署名
+  const signature = createHmac('sha1', signingKey).update(baseString).digest('base64')
+  oauthParams.oauth_signature = signature
+
+  // Authorization ヘッダー組み立て
+  const headerParts = Object.keys(oauthParams)
+    .sort()
+    .map((k) => `${percentEncode(k)}="${percentEncode(oauthParams[k])}"`)
+  return `OAuth ${headerParts.join(', ')}`
 }
 
 function expandUrls(text: string, urls?: TweetData['entities']): string {
@@ -113,10 +179,12 @@ const xPostHandler: Handler = {
   priority: 10,
 
   get status() {
-    const token = process.env.CLIPR_X_API_BEARER_TOKEN
+    const hasOAuth = OAUTH_ENV_KEYS.every((k) => !!process.env[k])
+    const hasBearer = !!process.env.CLIPR_X_API_BEARER_TOKEN
+    const available = hasOAuth || hasBearer
     return {
-      available: !!token,
-      ...(!token ? { reason: 'CLIPR_X_API_BEARER_TOKEN が未設定です' } : {}),
+      available,
+      ...(!available ? { reason: 'CLIPR_X_API_BEARER_TOKEN または OAuth 1.0a 環境変数（CLIPR_X_API_CONSUMER_KEY, CLIPR_X_API_CONSUMER_SECRET, CLIPR_X_API_ACCESS_TOKEN, CLIPR_X_API_ACCESS_TOKEN_SECRET）が未設定です' } : {}),
     }
   },
 
@@ -132,18 +200,30 @@ const xPostHandler: Handler = {
     if (!tweetIdMatch) throw new Error(`Invalid tweet URL: ${url}`)
     const tweetId = tweetIdMatch[1]
 
+    const oauthCreds = getOAuthCredentials(ctx.env)
     const bearerToken = ctx.env.CLIPR_X_API_BEARER_TOKEN
-    if (!bearerToken) throw new Error('CLIPR_X_API_BEARER_TOKEN が未設定です')
+    if (!oauthCreds && !bearerToken) {
+      throw new Error('CLIPR_X_API_BEARER_TOKEN または OAuth 1.0a 環境変数（CLIPR_X_API_CONSUMER_KEY, CLIPR_X_API_CONSUMER_SECRET, CLIPR_X_API_ACCESS_TOKEN, CLIPR_X_API_ACCESS_TOKEN_SECRET）が未設定です')
+    }
 
-    const params = new URLSearchParams({
+    const queryParams: Record<string, string> = {
       'tweet.fields': 'created_at,public_metrics,entities,referenced_tweets,attachments',
       expansions: 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id',
       'user.fields': 'name,username',
       'media.fields': 'url,preview_image_url,type,alt_text',
-    })
+    }
+    const params = new URLSearchParams(queryParams)
 
-    const response = await fetch(`https://api.x.com/2/tweets/${tweetId}?${params}`, {
-      headers: { Authorization: `Bearer ${bearerToken}` },
+    const apiUrl = `https://api.x.com/2/tweets/${tweetId}`
+    let authHeader: string
+    if (oauthCreds) {
+      authHeader = buildOAuthHeader('GET', apiUrl, queryParams, oauthCreds)
+    } else {
+      authHeader = `Bearer ${bearerToken}`
+    }
+
+    const response = await fetch(`${apiUrl}?${params}`, {
+      headers: { Authorization: authHeader },
     })
 
     if (!response.ok) {
