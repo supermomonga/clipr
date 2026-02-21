@@ -3,6 +3,7 @@ import { Command } from 'commander'
 import { clip } from './commands/clip.js'
 import { listHandlers } from './commands/list-handlers.js'
 import { listTemplates } from './commands/list-templates.js'
+import { testHandler } from './commands/test-handler.js'
 
 const program = new Command()
 
@@ -34,6 +35,18 @@ program
   .action(async () => {
     try {
       await listHandlers()
+    } catch (err) {
+      process.stderr.write(`Error: ${(err as Error).message}\n`)
+      process.exit(1)
+    }
+  })
+
+program
+  .command('test-handler <url>')
+  .description('指定URLに対するハンドラー選択プロセスを表示する')
+  .action(async (url: string) => {
+    try {
+      await testHandler(url)
     } catch (err) {
       process.stderr.write(`Error: ${(err as Error).message}\n`)
       process.exit(1)

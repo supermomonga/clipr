@@ -89,6 +89,102 @@ export async function selectHandler(url: string): Promise<Handler> {
   return genericHandler
 }
 
+export interface HandlerTestResult {
+  name: string
+  scope: string
+  priority?: number
+  available: boolean
+  reason?: string
+  matched: boolean | null // null = チェックされなかった（unavailable or fallback）
+  selected: boolean
+  isFallback: boolean
+}
+
+export async function testHandlerSelection(url: string): Promise<HandlerTestResult[]> {
+  const localDir = resolve(process.cwd(), '.clipr', 'handlers')
+  const globalDir = resolve(homedir(), '.config', 'clipr', 'handlers')
+
+  const results: HandlerTestResult[] = []
+  let selectedFound = false
+
+  function testGroup(handlers: Handler[], scope: string) {
+    for (const h of handlers) {
+      const available = isAvailable(h)
+      const matched = available ? h.match(url) : null
+      const selected = !selectedFound && available && matched === true
+      if (selected) selectedFound = true
+      results.push({
+        name: h.name,
+        scope,
+        priority: h.priority,
+        available,
+        reason: h.status?.reason,
+        matched,
+        selected,
+        isFallback: false,
+      })
+    }
+  }
+
+  // 1. ローカルカスタムハンドラー
+  testGroup(sortByPriority(await loadHandlersFromDir(localDir)), 'local')
+
+  // 2. グローバルカスタムハンドラー
+  testGroup(sortByPriority(await loadHandlersFromDir(globalDir)), 'global')
+
+  // 3. ビルトインハンドラー
+  testGroup(BUILTIN_HANDLERS, 'builtin')
+
+  // 4. デフォルトフォールバック
+  const localDefault = await loadDefaultHandlerFromDir(localDir)
+  if (localDefault) {
+    const available = isAvailable(localDefault)
+    const selected = !selectedFound && available
+    if (selected) selectedFound = true
+    results.push({
+      name: localDefault.name,
+      scope: 'local',
+      priority: localDefault.priority,
+      available,
+      reason: localDefault.status?.reason,
+      matched: null,
+      selected,
+      isFallback: true,
+    })
+  }
+
+  const globalDefault = await loadDefaultHandlerFromDir(globalDir)
+  if (globalDefault) {
+    const available = isAvailable(globalDefault)
+    const selected = !selectedFound && available
+    if (selected) selectedFound = true
+    results.push({
+      name: globalDefault.name,
+      scope: 'global',
+      priority: globalDefault.priority,
+      available,
+      reason: globalDefault.status?.reason,
+      matched: null,
+      selected,
+      isFallback: true,
+    })
+  }
+
+  // generic フォールバック（常に表示）
+  results.push({
+    name: genericHandler.name,
+    scope: 'builtin',
+    priority: genericHandler.priority,
+    available: true,
+    reason: undefined,
+    matched: null,
+    selected: !selectedFound,
+    isFallback: true,
+  })
+
+  return results
+}
+
 export async function getAllHandlers(): Promise<Array<Handler & { scope: string }>> {
   const localDir = resolve(process.cwd(), '.clipr', 'handlers')
   const globalDir = resolve(homedir(), '.config', 'clipr', 'handlers')
