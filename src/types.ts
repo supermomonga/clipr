@@ -13,10 +13,24 @@ export interface Logger {
   child(prefix: string): Logger
 }
 
+export interface ConfigItem {
+  key: string
+  description: string
+  required?: boolean
+  secret?: boolean
+  type?: 'string' | 'number' | 'boolean'
+  default?: string | number | boolean
+}
+
+export interface HandlerConfig {
+  get(key: string): string | undefined
+}
+
 export interface ClipContext {
   env: Record<string, string | undefined>
   attachmentsDir?: string
   logger: Logger
+  config: HandlerConfig
 }
 
 export interface ClipData {
@@ -30,7 +44,9 @@ export interface ClipData {
 export interface Handler {
   name: string
   priority?: number
-  status?: Status
+  envPrefix?: string
+  configSchema?: ConfigItem[]
+  status?(ctx: ClipContext): Status
   match(url: string): boolean
   fetch(url: string, ctx: ClipContext): Promise<ClipData>
 }

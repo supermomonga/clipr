@@ -2,12 +2,16 @@ import type { Handler, ClipContext, ClipData } from '../types.js'
 
 const githubRepoHandler: Handler = {
   name: 'github-repo',
+  envPrefix: 'GITHUB',
+  configSchema: [
+    { key: 'token', description: 'GitHub Personal Access Token', secret: true },
+  ],
 
-  get status() {
-    const token = process.env.CLIPR_GITHUB_TOKEN
+  status(ctx: ClipContext) {
+    const token = ctx.config.get('token')
     return {
       available: true,
-      reason: !token ? 'CLIPR_GITHUB_TOKEN が未設定のため Rate Limit が低くなります' : undefined,
+      reason: !token ? 'token が未設定のため Rate Limit が低くなります' : undefined,
     }
   },
 
@@ -24,8 +28,9 @@ const githubRepoHandler: Handler = {
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
     }
-    if (ctx.env.CLIPR_GITHUB_TOKEN) {
-      headers.Authorization = `Bearer ${ctx.env.CLIPR_GITHUB_TOKEN}`
+    const token = ctx.config.get('token')
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
     }
 
     ctx.logger.info('GitHub API からリポジトリ情報を取得中...')

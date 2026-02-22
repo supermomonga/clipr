@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
 import { selectHandler } from './index.js'
+import { createLogger } from '../logger.js'
 
 const OAUTH_ENV_KEYS = [
   'CLIPR_X_API_CONSUMER_KEY',
@@ -7,6 +8,11 @@ const OAUTH_ENV_KEYS = [
   'CLIPR_X_API_ACCESS_TOKEN',
   'CLIPR_X_API_ACCESS_TOKEN_SECRET',
 ] as const
+
+const baseCtx = {
+  env: process.env as Record<string, string | undefined>,
+  logger: createLogger({ level: 'error' as const, silent: true }),
+}
 
 describe('selectHandler()', () => {
   let savedApiToken: string | undefined
@@ -31,34 +37,34 @@ describe('selectHandler()', () => {
   })
 
   it('x.com の URL は x-post ハンドラーを選択する（公式API利用可能時）', async () => {
-    const handler = await selectHandler('https://x.com/user/status/123456789')
+    const handler = await selectHandler('https://x.com/user/status/123456789', baseCtx)
     expect(handler.name).toBe('x-post')
   })
 
   it('twitter.com の URL は x-post ハンドラーを選択する（公式API利用可能時）', async () => {
-    const handler = await selectHandler('https://twitter.com/user/status/987654321')
+    const handler = await selectHandler('https://twitter.com/user/status/987654321', baseCtx)
     expect(handler.name).toBe('x-post')
   })
 
   it('x-post が利用不可の場合、x-post-experimental にフォールバックする', async () => {
     delete process.env.CLIPR_X_API_BEARER_TOKEN
     for (const key of OAUTH_ENV_KEYS) delete process.env[key]
-    const handler = await selectHandler('https://x.com/user/status/123456789')
+    const handler = await selectHandler('https://x.com/user/status/123456789', baseCtx)
     expect(handler.name).toBe('x-post-experimental')
   })
 
   it('note.com の URL は note ハンドラーを選択する', async () => {
-    const handler = await selectHandler('https://note.com/user/n/article123')
+    const handler = await selectHandler('https://note.com/user/n/article123', baseCtx)
     expect(handler.name).toBe('note')
   })
 
   it('GitHub リポジトリ URL は github-repo ハンドラーを選択する', async () => {
-    const handler = await selectHandler('https://github.com/user/repo')
+    const handler = await selectHandler('https://github.com/user/repo', baseCtx)
     expect(handler.name).toBe('github-repo')
   })
 
   it('未知の URL は generic ハンドラーを選択する', async () => {
-    const handler = await selectHandler('https://example.com/some/page')
+    const handler = await selectHandler('https://example.com/some/page', baseCtx)
     expect(handler.name).toBe('generic')
   })
 })

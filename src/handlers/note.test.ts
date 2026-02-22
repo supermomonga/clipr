@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import noteHandler from './note.js'
-import type { ClipContext, ClipData, Logger } from '../types.js'
+import type { ClipContext, ClipData, Logger, HandlerConfig } from '../types.js'
 
 const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return noopLogger } }
+const noopConfig: HandlerConfig = { get() { return undefined } }
 
 const TEST_URL = 'https://note.com/preview/n0ec46c42e0ad?prev_access_key=e2137340b9e435046ae44f07d3fa885e'
 
@@ -100,7 +101,7 @@ describe('noteHandler.fetch() - テスト記事', () => {
   let result: ClipData
 
   beforeAll(async () => {
-    const ctx: ClipContext = { env: {}, attachmentsDir, logger: noopLogger }
+    const ctx: ClipContext = { env: {}, attachmentsDir, logger: noopLogger, config: noopConfig }
     result = await noteHandler.fetch(TEST_URL, ctx)
   }, 180000)
 

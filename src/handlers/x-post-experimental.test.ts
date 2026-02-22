@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'bun:test'
-import type { Logger } from '../types.js'
+import type { Logger, HandlerConfig } from '../types.js'
+import { createHandlerConfig } from '../config/index.js'
 import xPostExperimentalHandler from './x-post-experimental.js'
 
 const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return noopLogger } }
-const ctx = { env: {}, logger: noopLogger }
+const config = createHandlerConfig('x-post-experimental', 'X_EXP_API', xPostExperimentalHandler.configSchema)
+const ctx = { env: {}, logger: noopLogger, config }
 
 describe('xPostExperimentalHandler.match()', () => {
   it.each([
@@ -26,7 +28,7 @@ describe('xPostExperimentalHandler.match()', () => {
 
 describe('xPostExperimentalHandler.status', () => {
   it('認証なしでも available: true（ゲストクライアント対応）', () => {
-    expect(xPostExperimentalHandler.status?.available).toBe(true)
+    expect(xPostExperimentalHandler.status!(ctx).available).toBe(true)
   })
 })
 

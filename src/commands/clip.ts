@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { createLogger } from '../logger.js'
 import { selectHandler } from '../handlers/index.js'
 import { renderTemplate } from '../templates/index.js'
-import type { ClipContext, LogLevel } from '../types.js'
+import { createHandlerConfig } from '../config/index.js'
+import type { LogLevel } from '../types.js'
 
 interface ClipOptions {
   template?: string
@@ -29,7 +30,7 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
   const level = (options.verbose ? 'debug' : (options.logLevel ?? 'info')) as LogLevel
   const logger = createLogger({ level, silent: options.silent ?? false })
 
-  const ctx: ClipContext = {
+  const baseCtx = {
     env: process.env as Record<string, string | undefined>,
     attachmentsDir: options.attachments,
     logger,
@@ -37,11 +38,16 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
 
   logger.debug(`URL: ${url}`)
 
-  const handler = await selectHandler(url)
+  const handler = await selectHandler(url, baseCtx)
 
   logger.debug(`ハンドラー: ${handler.name}`)
 
-  ctx.logger = logger.child(handler.name)
+  const ctx = {
+    ...baseCtx,
+    logger: logger.child(handler.name),
+    config: createHandlerConfig(handler.name, handler.envPrefix, handler.configSchema),
+  }
+
   const clipData = await handler.fetch(url, ctx)
   const clippedAt = new Date().toISOString()
 

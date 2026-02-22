@@ -1,7 +1,8 @@
 import { readdir } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { homedir } from 'node:os'
-import type { Handler } from '../types.js'
+import type { Handler, ClipContext } from '../types.js'
+import { createHandlerConfig } from '../config/index.js'
 import xPostHandler from './x-post.js'
 import xPostExperimentalHandler from './x-post-experimental.js'
 import githubRepoHandler from './github-repo.js'
@@ -53,38 +54,52 @@ function sortByPriority(handlers: Handler[]): Handler[] {
   return [...withPriority, ...withoutPriority]
 }
 
-function isAvailable(handler: Handler): boolean {
-  if (handler.status === undefined) return true
-  return handler.status.available
+function createContextForHandler(handler: Handler, baseCtx: Omit<ClipContext, 'config'>): ClipContext {
+  return {
+    ...baseCtx,
+    config: createHandlerConfig(handler.name, handler.envPrefix, handler.configSchema),
+  }
 }
 
-export async function selectHandler(url: string): Promise<Handler> {
+function isAvailable(handler: Handler, baseCtx: Omit<ClipContext, 'config'>): boolean {
+  if (!handler.status) return true
+  const ctx = createContextForHandler(handler, baseCtx)
+  return handler.status(ctx).available
+}
+
+function getStatus(handler: Handler, baseCtx: Omit<ClipContext, 'config'>) {
+  if (!handler.status) return undefined
+  const ctx = createContextForHandler(handler, baseCtx)
+  return handler.status(ctx)
+}
+
+export async function selectHandler(url: string, baseCtx: Omit<ClipContext, 'config'>): Promise<Handler> {
   const localDir = resolve(process.cwd(), '.clipr', 'handlers')
   const globalDir = resolve(homedir(), '.config', 'clipr', 'handlers')
 
   // 1. ローカルカスタムハンドラー
   const localHandlers = sortByPriority(await loadHandlersFromDir(localDir))
   for (const h of localHandlers) {
-    if (isAvailable(h) && h.match(url)) return h
+    if (isAvailable(h, baseCtx) && h.match(url)) return h
   }
 
   // 2. グローバルカスタムハンドラー
   const globalHandlers = sortByPriority(await loadHandlersFromDir(globalDir))
   for (const h of globalHandlers) {
-    if (isAvailable(h) && h.match(url)) return h
+    if (isAvailable(h, baseCtx) && h.match(url)) return h
   }
 
   // 3. ビルトインハンドラー
   for (const h of BUILTIN_HANDLERS) {
-    if (isAvailable(h) && h.match(url)) return h
+    if (isAvailable(h, baseCtx) && h.match(url)) return h
   }
 
   // 4. デフォルトフォールバック
   const localDefault = await loadDefaultHandlerFromDir(localDir)
-  if (localDefault && isAvailable(localDefault)) return localDefault
+  if (localDefault && isAvailable(localDefault, baseCtx)) return localDefault
 
   const globalDefault = await loadDefaultHandlerFromDir(globalDir)
-  if (globalDefault && isAvailable(globalDefault)) return globalDefault
+  if (globalDefault && isAvailable(globalDefault, baseCtx)) return globalDefault
 
   return genericHandler
 }
@@ -100,7 +115,7 @@ export interface HandlerTestResult {
   isFallback: boolean
 }
 
-export async function testHandlerSelection(url: string): Promise<HandlerTestResult[]> {
+export async function testHandlerSelection(url: string, baseCtx: Omit<ClipContext, 'config'>): Promise<HandlerTestResult[]> {
   const localDir = resolve(process.cwd(), '.clipr', 'handlers')
   const globalDir = resolve(homedir(), '.config', 'clipr', 'handlers')
 
@@ -109,7 +124,8 @@ export async function testHandlerSelection(url: string): Promise<HandlerTestResu
 
   function testGroup(handlers: Handler[], scope: string) {
     for (const h of handlers) {
-      const available = isAvailable(h)
+      const available = isAvailable(h, baseCtx)
+      const status = getStatus(h, baseCtx)
       const matched = available ? h.match(url) : null
       const selected = !selectedFound && available && matched === true
       if (selected) selectedFound = true
@@ -118,7 +134,7 @@ export async function testHandlerSelection(url: string): Promise<HandlerTestResu
         scope,
         priority: h.priority,
         available,
-        reason: h.status?.reason,
+        reason: status?.reason,
         matched,
         selected,
         isFallback: false,
@@ -138,7 +154,8 @@ export async function testHandlerSelection(url: string): Promise<HandlerTestResu
   // 4. デフォルトフォールバック
   const localDefault = await loadDefaultHandlerFromDir(localDir)
   if (localDefault) {
-    const available = isAvailable(localDefault)
+    const available = isAvailable(localDefault, baseCtx)
+    const status = getStatus(localDefault, baseCtx)
     const selected = !selectedFound && available
     if (selected) selectedFound = true
     results.push({
@@ -146,7 +163,7 @@ export async function testHandlerSelection(url: string): Promise<HandlerTestResu
       scope: 'local',
       priority: localDefault.priority,
       available,
-      reason: localDefault.status?.reason,
+      reason: status?.reason,
       matched: null,
       selected,
       isFallback: true,
@@ -155,7 +172,8 @@ export async function testHandlerSelection(url: string): Promise<HandlerTestResu
 
   const globalDefault = await loadDefaultHandlerFromDir(globalDir)
   if (globalDefault) {
-    const available = isAvailable(globalDefault)
+    const available = isAvailable(globalDefault, baseCtx)
+    const status = getStatus(globalDefault, baseCtx)
     const selected = !selectedFound && available
     if (selected) selectedFound = true
     results.push({
@@ -163,7 +181,7 @@ export async function testHandlerSelection(url: string): Promise<HandlerTestResu
       scope: 'global',
       priority: globalDefault.priority,
       available,
-      reason: globalDefault.status?.reason,
+      reason: status?.reason,
       matched: null,
       selected,
       isFallback: true,

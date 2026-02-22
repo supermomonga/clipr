@@ -82,17 +82,12 @@ const USER_FIELDS = 'name,username'
 const MEDIA_FIELDS = 'url,preview_image_url,type,alt_text'
 const MAX_CHAIN_LENGTH = 100
 
-const OAUTH_ENV_KEYS = [
-  'CLIPR_X_API_CONSUMER_KEY',
-  'CLIPR_X_API_CONSUMER_SECRET',
-  'CLIPR_X_API_ACCESS_TOKEN',
-  'CLIPR_X_API_ACCESS_TOKEN_SECRET',
-] as const
+const OAUTH_CONFIG_KEYS = ['consumer_key', 'consumer_secret', 'access_token', 'access_token_secret'] as const
 
 // --- OAuth ユーティリティ ---
 
-function getOAuthCredentials(env: Record<string, string | undefined>): OAuthCredentials | null {
-  const values = OAUTH_ENV_KEYS.map((k) => env[k])
+function getOAuthCredentials(ctx: ClipContext): OAuthCredentials | null {
+  const values = OAUTH_CONFIG_KEYS.map((k) => ctx.config.get(k))
   if (values.some((v) => !v)) return null
   return {
     consumerKey: values[0]!,
@@ -456,14 +451,22 @@ function flattenTree(node: TweetNode): TweetNode[] {
 const xPostHandler: Handler = {
   name: 'x-post',
   priority: 10,
+  envPrefix: 'X_API',
+  configSchema: [
+    { key: 'consumer_key', description: 'OAuth 1.0a Consumer Key', required: true, secret: true },
+    { key: 'consumer_secret', description: 'OAuth 1.0a Consumer Secret', required: true, secret: true },
+    { key: 'access_token', description: 'OAuth 1.0a Access Token', required: true, secret: true },
+    { key: 'access_token_secret', description: 'OAuth 1.0a Access Token Secret', required: true, secret: true },
+    { key: 'bearer_token', description: 'Bearer Token', secret: true },
+  ],
 
-  get status() {
-    const hasOAuth = OAUTH_ENV_KEYS.every((k) => !!process.env[k])
-    const hasBearer = !!process.env.CLIPR_X_API_BEARER_TOKEN
+  status(ctx: ClipContext) {
+    const hasOAuth = OAUTH_CONFIG_KEYS.every((k) => !!ctx.config.get(k))
+    const hasBearer = !!ctx.config.get('bearer_token')
     const available = hasOAuth || hasBearer
     return {
       available,
-      ...(!available ? { reason: 'CLIPR_X_API_BEARER_TOKEN または OAuth 1.0a 環境変数（CLIPR_X_API_CONSUMER_KEY, CLIPR_X_API_CONSUMER_SECRET, CLIPR_X_API_ACCESS_TOKEN, CLIPR_X_API_ACCESS_TOKEN_SECRET）が未設定です' } : {}),
+      ...(!available ? { reason: 'bearer_token または OAuth 1.0a 設定（consumer_key, consumer_secret, access_token, access_token_secret）が未設定です' } : {}),
     }
   },
 
@@ -479,10 +482,10 @@ const xPostHandler: Handler = {
     if (!tweetIdMatch) throw new Error(`Invalid tweet URL: ${url}`)
     const tweetId = tweetIdMatch[1]
 
-    const oauthCreds = getOAuthCredentials(ctx.env)
-    const bearerToken = ctx.env.CLIPR_X_API_BEARER_TOKEN
+    const oauthCreds = getOAuthCredentials(ctx)
+    const bearerToken = ctx.config.get('bearer_token')
     if (!oauthCreds && !bearerToken) {
-      throw new Error('CLIPR_X_API_BEARER_TOKEN または OAuth 1.0a 環境変数（CLIPR_X_API_CONSUMER_KEY, CLIPR_X_API_CONSUMER_SECRET, CLIPR_X_API_ACCESS_TOKEN, CLIPR_X_API_ACCESS_TOKEN_SECRET）が未設定です')
+      throw new Error('bearer_token または OAuth 1.0a 設定（consumer_key, consumer_secret, access_token, access_token_secret）が未設定です')
     }
 
     // 1. メインスレッド構築

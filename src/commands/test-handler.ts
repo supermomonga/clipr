@@ -1,7 +1,12 @@
 import { testHandlerSelection } from '../handlers/index.js'
+import { createLogger } from '../logger.js'
 
 export async function testHandler(url: string): Promise<void> {
-  const results = await testHandlerSelection(url)
+  const baseCtx = {
+    env: process.env as Record<string, string | undefined>,
+    logger: createLogger({ level: 'error' as const, silent: true }),
+  }
+  const results = await testHandlerSelection(url, baseCtx)
 
   process.stdout.write(`URL: ${url}\n\n`)
 

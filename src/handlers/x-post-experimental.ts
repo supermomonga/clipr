@@ -190,8 +190,13 @@ function collectSubTrees(focal: TweetApiUtilsData, mainThreadScreenNames: Set<st
 
 const xPostExperimentalHandler: Handler = {
   name: 'x-post-experimental',
+  envPrefix: 'X_EXP_API',
+  configSchema: [
+    { key: 'auth_token', description: 'Cookie auth_token（認証モード用）', secret: true },
+    { key: 'ct0', description: 'Cookie ct0（認証モード用）', secret: true },
+  ],
 
-  get status() {
+  status(_ctx: ClipContext) {
     return { available: true }
   },
 
@@ -209,8 +214,8 @@ const xPostExperimentalHandler: Handler = {
 
     ctx.logger.info('Twitter API クライアントを初期化中...')
     const api = new TwitterOpenApi()
-    const authToken = ctx.env.CLIPR_X_AUTH_TOKEN
-    const ct0 = ctx.env.CLIPR_X_CT0
+    const authToken = ctx.config.get('auth_token')
+    const ct0 = ctx.config.get('ct0')
 
     const client =
       authToken && ct0
