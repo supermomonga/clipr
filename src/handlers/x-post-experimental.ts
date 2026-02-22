@@ -192,12 +192,13 @@ const xPostExperimentalHandler: Handler = {
   name: 'x-post-experimental',
   envPrefix: 'X_EXP_API',
   configSchema: [
+    { key: 'ensure_unofficial_api', description: '非公式APIの使用を明示的に許可する', type: 'boolean' },
     { key: 'auth_token', description: 'Cookie auth_token（認証モード用）', secret: true },
     { key: 'ct0', description: 'Cookie ct0（認証モード用）', secret: true },
   ],
 
-  status(_ctx: ClipContext) {
-    return { available: true }
+  status(ctx: ClipContext) {
+    return { available: ctx.config.get('ensure_unofficial_api') === 'true' }
   },
 
   match(url: string): boolean {
