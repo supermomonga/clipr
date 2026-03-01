@@ -1,8 +1,26 @@
 {
-  "name": "clipr",
+  "name": "@supermomonga/clipr",
+  "version": "0.1.0",
   "module": "index.ts",
   "type": "module",
-  "private": true,
+  "bin": {
+    "clipr": "src/index.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/types.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": ["src"],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/supermomonga/clipr.git"
+  },
   "devDependencies": {
     "@types/bun": "latest",
     "@types/jsdom": "^27.0.0",
