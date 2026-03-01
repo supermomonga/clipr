@@ -327,7 +327,11 @@ const xPostExperimentalHandler: Handler = {
   ],
 
   status(ctx: ClipContext) {
-    return { available: ctx.config.get('ensure_unofficial_api') === 'true' }
+    const available = ctx.config.get('ensure_unofficial_api') === 'true'
+    return {
+      available,
+      ...(!available ? { reason: 'ensure_unofficial_api が未設定です。`clipr config set x-post-experimental ensure_unofficial_api true` で有効化してください' } : {}),
+    }
   },
 
   match(url: string): boolean {
