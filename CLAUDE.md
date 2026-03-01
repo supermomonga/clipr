@@ -76,7 +76,7 @@ src/
 ### カスタムハンドラーのインターフェース
 
 ```typescript
-import type { ClipContext, ClipData, Handler } from 'clipr'
+import type { ClipContext, ClipData, Handler } from '@supermomonga/clipr'
 
 export default {
   name: 'my-handler',

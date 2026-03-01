@@ -18,6 +18,25 @@ Obsidian などのノート管理ツールへの取り込みや、シェルス�
 
 ## インストール
 
+### bunx で直接実行（推奨）
+
+GitHub Packages からプライベートパッケージとして公開されているため、`bunx` で直接実行できます。
+
+```sh
+# 1. .npmrc に認証設定を追加（初回のみ）
+echo "@supermomonga:registry=https://npm.pkg.github.com" >> ~/.npmrc
+echo "//npm.pkg.github.com/:_authToken=YOUR_GITHUB_TOKEN" >> ~/.npmrc
+```
+
+`YOUR_GITHUB_TOKEN` には `read:packages` スコープを持つ GitHub Personal Access Token を設定してください。
+
+```sh
+# 2. bunx で実行
+bunx @supermomonga/clipr clip https://github.com/supermomonga/clipr
+```
+
+### バイナリのダウンロード
+
 GitHub Releases から対応プラットフォームのバイナリをダウンロードしてください。
 
 ```sh
@@ -167,7 +186,7 @@ GitHub API でリポジトリのメタデータと README を取得します。
 | `~/.config/clipr/handlers/` | グローバル |
 
 ```typescript
-import type { ClipContext, ClipData, Handler } from 'clipr'
+import type { ClipContext, ClipData, Handler } from '@supermomonga/clipr'
 
 export default {
   name: 'my-site',
@@ -201,7 +220,7 @@ export default {
 ファイル名を `default.ts`（または `default.js`）にすることで、組み込みの汎用ハンドラーを差し替えられます。
 
 ```typescript
-import type { ClipContext, ClipData, Handler } from 'clipr'
+import type { ClipContext, ClipData, Handler } from '@supermomonga/clipr'
 
 export default {
   name: 'my-default',
