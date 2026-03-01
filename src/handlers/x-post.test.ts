@@ -177,3 +177,41 @@ describe('xPostHandler.fetch() - リプライツリー統合テスト', () => {
     expect(typeof result.metadata?.quoteCount).toBe('number')
   }, 30000)
 })
+
+describe('xPostHandler.fetch() - X 記事ポスト統合テスト', () => {
+  const hasCredentials = () => {
+    const hasOAuth = OAUTH_ENV_KEYS.every((k) => !!process.env[k])
+    const hasBearer = !!process.env.CLIPR_X_API_BEARER_TOKEN
+    return hasOAuth || hasBearer
+  }
+
+  it('X 記事リンクを含むポストが正しく取得できる', async () => {
+    if (!hasCredentials()) {
+      console.log('Skipping: X API credentials not configured')
+      return
+    }
+
+    const ctx = createTestCtx()
+    const result = await xPostHandler.fetch('https://x.com/master_k1805/status/2025228184338436505', ctx)
+
+    expect(result.metadata?.tweetId).toBe('2025228184338436505')
+    expect(result.metadata?.authorUsername).toBe('master_k1805')
+    expect(result.content).toBeDefined()
+    expect(result.content.length).toBeGreaterThan(0)
+  }, 30000)
+
+  it('metadata に数値の統計情報が含まれる', async () => {
+    if (!hasCredentials()) {
+      console.log('Skipping: X API credentials not configured')
+      return
+    }
+
+    const ctx = createTestCtx()
+    const result = await xPostHandler.fetch('https://x.com/master_k1805/status/2025228184338436505', ctx)
+
+    expect(typeof result.metadata?.likeCount).toBe('number')
+    expect(typeof result.metadata?.retweetCount).toBe('number')
+    expect(typeof result.metadata?.replyCount).toBe('number')
+    expect(typeof result.metadata?.quoteCount).toBe('number')
+  }, 30000)
+})

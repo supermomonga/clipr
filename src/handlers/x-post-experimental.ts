@@ -1,9 +1,107 @@
 import { mkdir } from 'node:fs/promises'
-import type { Handler, ClipContext, ClipData } from '../types.js'
+import type { Handler, ClipContext, ClipData, Logger } from '../types.js'
 import { TwitterOpenApi } from 'twitter-openapi-typescript'
 import type { TweetApiUtilsData } from 'twitter-openapi-typescript'
 
 type UrlEntity = { url: string; expandedUrl?: string; displayUrl: string }
+
+const ARTICLE_URL_RE = /https?:\/\/(?:x|twitter)\.com\/i\/articles?\/(\d+)/g
+
+function detectArticleUrls(text: string): { url: string; articleId: string }[] {
+  const results: { url: string; articleId: string }[] = []
+  const seen = new Set<string>()
+  for (const m of text.matchAll(ARTICLE_URL_RE)) {
+    if (!seen.has(m[1])) {
+      seen.add(m[1])
+      results.push({ url: m[0], articleId: m[1] })
+    }
+  }
+  return results
+}
+
+async function downloadArticleImages(
+  markdown: string,
+  attachmentsDir: string,
+  articleId: string,
+  logger: Logger,
+): Promise<string> {
+  const imgRegex = /!\[([^\]]*)\]\(([^)]+)\)/g
+  let result = markdown
+  let index = 0
+  for (const match of markdown.matchAll(imgRegex)) {
+    const [full, alt, url] = match
+    if (!url.startsWith('http')) continue
+    index++
+    try {
+      const extMatch = url.split('?')[0].split('#')[0].split('.').at(-1)
+      const ext = extMatch && /^[a-zA-Z0-9]+$/.test(extMatch) && extMatch.length <= 5 ? extMatch : 'jpg'
+      const localPath = `${attachmentsDir}/x-article-${articleId}-${index}.${ext}`
+      const res = await fetch(url)
+      if (res.ok) {
+        await Bun.write(localPath, await res.arrayBuffer())
+        result = result.replace(full, `![${alt}](${localPath})`)
+        logger.debug(`記事画像保存: ${localPath}`)
+      }
+    } catch {
+      // ダウンロード失敗は無視
+    }
+  }
+  return result
+}
+
+async function fetchArticleContent(
+  articleUrl: string,
+  logger: Logger,
+  cookies?: { authToken: string; ct0: string },
+  attachmentsDir?: string,
+  articleId?: string,
+): Promise<{ title: string; body: string } | null> {
+  try {
+    const { chromium } = await import('playwright')
+    const { Readability } = await import('@mozilla/readability')
+    const { JSDOM } = await import('jsdom')
+    const TurndownService = (await import('turndown')).default
+
+    logger.info(`記事を取得中: ${articleUrl}`)
+    const browser = await chromium.launch({ headless: true })
+    try {
+      const contextOptions: Record<string, unknown> = {}
+      if (cookies) {
+        contextOptions.storageState = {
+          cookies: [
+            { name: 'auth_token', value: cookies.authToken, domain: '.x.com', path: '/' },
+            { name: 'ct0', value: cookies.ct0, domain: '.x.com', path: '/' },
+          ],
+          origins: [],
+        }
+      }
+      const context = await browser.newContext(contextOptions)
+      const page = await context.newPage()
+      await page.goto(articleUrl, { waitUntil: 'networkidle', timeout: 30000 })
+      const html = await page.content()
+
+      const dom = new JSDOM(html, { url: articleUrl })
+      const reader = new Readability(dom.window.document)
+      const article = reader.parse()
+
+      if (article?.content) {
+        const turndown = new TurndownService({ headingStyle: 'atx' })
+        let body = turndown.turndown(article.content)
+        if (attachmentsDir && articleId) {
+          body = await downloadArticleImages(body, attachmentsDir, articleId, logger)
+        }
+        logger.debug(`記事取得完了: ${article.title}`)
+        return { title: article.title ?? '', body }
+      }
+      logger.warn('記事本文の抽出に失敗しました')
+    } finally {
+      await browser.close()
+    }
+  } catch (e) {
+    logger.warn(`記事取得失敗: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  return null
+}
 
 function expandUrls(text: string, urls: UrlEntity[]): string {
   let result = text
@@ -48,7 +146,12 @@ async function downloadMediaItem(
   return null
 }
 
-async function formatPost(data: TweetApiUtilsData, quoteDepth = 0, attachmentsDir?: string): Promise<string> {
+async function formatPost(
+  data: TweetApiUtilsData,
+  quoteDepth = 0,
+  attachmentsDir?: string,
+  articleContentMap?: Map<string, { title: string; body: string }>,
+): Promise<string> {
   const legacy = data.tweet.legacy
   if (!legacy) return ''
 
@@ -69,6 +172,20 @@ async function formatPost(data: TweetApiUtilsData, quoteDepth = 0, attachmentsDi
   for (const mediaUrl of mediaShortUrls) {
     text = text.replaceAll(mediaUrl, '')
   }
+
+  // 記事URLを検出し、コンテンツがあればURLをテキストから除去
+  const detectedArticles = detectArticleUrls(text)
+  const matchedArticles: { url: string; title: string; body: string }[] = []
+  if (articleContentMap) {
+    for (const { url, articleId } of detectedArticles) {
+      const content = articleContentMap.get(articleId)
+      if (content) {
+        text = text.replaceAll(url, '')
+        matchedArticles.push({ url, ...content })
+      }
+    }
+  }
+
   text = text.trim()
 
   const prefix = quoteDepth > 0 ? '> '.repeat(quoteDepth) : ''
@@ -93,10 +210,22 @@ async function formatPost(data: TweetApiUtilsData, quoteDepth = 0, attachmentsDi
     }
   }
 
+  // 記事コンテンツの挿入
+  for (const article of matchedArticles) {
+    lines.push(prefix)
+    lines.push(`${prefix}---`)
+    lines.push(`${prefix}### [${article.title}](${article.url})`)
+    lines.push(prefix)
+    for (const line of article.body.split('\n')) {
+      lines.push(prefix + line)
+    }
+    lines.push(`${prefix}---`)
+  }
+
   if (data.quoted) {
     lines.push(prefix)
     lines.push(`${prefix}> 引用:`)
-    lines.push(await formatPost(data.quoted, quoteDepth + 1, attachmentsDir))
+    lines.push(await formatPost(data.quoted, quoteDepth + 1, attachmentsDir, articleContentMap))
   }
 
   return lines.join('\n')
@@ -278,7 +407,56 @@ const xPostExperimentalHandler: Handler = {
       ctx.logger.debug(`サブツリー: ${subTrees.length} 件`)
     }
 
-    // 3. コンテンツ組み立て
+    // 3. 記事コンテンツの収集・取得
+    ctx.logger.info('記事URLを検出中...')
+    const articleContentMap = new Map<string, { title: string; body: string }>()
+    const articleUrlsToFetch = new Map<string, string>() // articleId -> url
+
+    // 全ツイートのテキストから記事URLを検出
+    const allTweets = [...mainThread, ...subTrees.flat()]
+    for (const t of allTweets) {
+      const tLegacy = t.tweet.legacy
+      if (!tLegacy) continue
+      const expandedText = expandUrls(tLegacy.fullText, tLegacy.entities.urls as UrlEntity[])
+      for (const { url: articleUrl, articleId } of detectArticleUrls(expandedText)) {
+        if (!articleUrlsToFetch.has(articleId)) {
+          articleUrlsToFetch.set(articleId, articleUrl)
+        }
+      }
+      // Tweet.article フィールドからも補完
+      const article = t.tweet.article
+      if (article?.articleResults?.result) {
+        const articleResult = article.articleResults.result
+        const artId = articleResult.restId ?? articleResult.id
+        if (artId && !articleUrlsToFetch.has(artId)) {
+          articleUrlsToFetch.set(artId, `https://x.com/i/article/${artId}`)
+        }
+      }
+    }
+
+    if (articleUrlsToFetch.size > 0) {
+      ctx.logger.info(`${articleUrlsToFetch.size} 件の記事を取得中...`)
+      const cookies = authToken && ct0 ? { authToken, ct0 } : undefined
+      for (const [articleId, articleUrl] of articleUrlsToFetch) {
+        const content = await fetchArticleContent(articleUrl, ctx.logger, cookies, attachmentsDir, articleId)
+        if (content) {
+          articleContentMap.set(articleId, content)
+        } else {
+          // フォールバック: Tweet.article の title + previewText を使用
+          for (const t of allTweets) {
+            const art = t.tweet.article?.articleResults?.result
+            if (art && (art.restId === articleId || art.id === articleId)) {
+              ctx.logger.info(`記事 ${articleId} のフォールバック: title + previewText を使用`)
+              articleContentMap.set(articleId, { title: art.title, body: art.previewText })
+              break
+            }
+          }
+        }
+      }
+      ctx.logger.info(`記事取得完了: ${articleContentMap.size}/${articleUrlsToFetch.size} 件`)
+    }
+
+    // 4. コンテンツ組み立て
     const isSingleTweet = mainThread.length === 1 && subTrees.length === 0
     ctx.logger.info(`コンテンツを生成中...（${isSingleTweet ? '単一ツイート' : `スレッド: ${mainThread.length} 件 + サブツリー: ${subTrees.length} 件`}）`)
     let content: string
@@ -286,7 +464,7 @@ const xPostExperimentalHandler: Handler = {
     if (isSingleTweet) {
       // 単一ツイート：見出しなし
       ctx.logger.info(`ツイート ${tweetId} をフォーマット中...`)
-      content = await formatPost(focal, 0, attachmentsDir)
+      content = await formatPost(focal, 0, attachmentsDir, articleContentMap)
       if (attachmentsDir) {
         ctx.logger.info(`スナップショットを取得中: ${tweetId}...`)
         const snap = await snapTweet(tweetId, authorScreenName, attachmentsDir)
@@ -307,7 +485,7 @@ const xPostExperimentalHandler: Handler = {
         const t = mainThread[i]
         ctx.logger.debug(`ツイート ${i + 1}/${mainThread.length} をフォーマット中: ${t.tweet.restId}`)
         if (i > 0) mainThreadLines.push('', '---', '')
-        mainThreadLines.push(await formatPost(mainThread[i], 0, attachmentsDir))
+        mainThreadLines.push(await formatPost(mainThread[i], 0, attachmentsDir, articleContentMap))
       }
       if (attachmentsDir) {
         ctx.logger.info(`メインスレッドのスナップショットを取得中（${mainThread.length} 件）...`)
@@ -333,7 +511,7 @@ const xPostExperimentalHandler: Handler = {
         for (let j = 0; j < flattened.length; j++) {
           ctx.logger.debug(`ツイート ${j + 1}/${flattened.length} をフォーマット中: ${flattened[j].tweet.restId}`)
           if (j > 0) treeLines.push('', '---', '')
-          treeLines.push(await formatPost(flattened[j], 0, attachmentsDir))
+          treeLines.push(await formatPost(flattened[j], 0, attachmentsDir, articleContentMap))
         }
         if (attachmentsDir) {
           ctx.logger.info(`サブツリー ${i + 1} のスナップショットを取得中（${flattened.length} 件）...`)
