@@ -12,6 +12,9 @@
       "default": "./src/index.ts"
     }
   },
+  "scripts": {
+    "test:e2e": "bun test src/**/*.e2e.ts"
+  },
   "files": ["src"],
   "publishConfig": {
     "registry": "https://npm.pkg.github.com",

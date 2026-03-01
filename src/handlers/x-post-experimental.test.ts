@@ -1,8 +1,5 @@
-import { describe, it, expect, afterAll } from 'bun:test'
-import { mkdtemp, rm, readdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { Logger, HandlerConfig } from '../types.js'
+import { describe, it, expect } from 'bun:test'
+import type { Logger } from '../types.js'
 import { createHandlerConfig } from '../config/index.js'
 import xPostExperimentalHandler from './x-post-experimental.js'
 
@@ -119,49 +116,5 @@ describe('xPostExperimentalHandler.fetch() — X 記事ポスト (20252281843384
     // ツイート本文中にプレーンテキストとしては残っていない（リンク外）
     const withoutLinks = result.content.replace(/\[.*?\]\(.*?\)/g, '')
     expect(withoutLinks).not.toMatch(/https?:\/\/(?:x|twitter)\.com\/i\/articles?\/\d+/)
-  }, ARTICLE_TIMEOUT)
-})
-
-// https://x.com/maskjiro/status/2025677270057460027
-// maskjiro による画像を含む X 記事リンクを含むポスト
-describe('xPostExperimentalHandler.fetch() — 画像付き記事ポスト (2025677270057460027)', () => {
-  const ARTICLE_TIMEOUT = 120000
-  let tempDir: string
-
-  const setup = async () => {
-    tempDir = await mkdtemp(join(tmpdir(), 'clipr-test-article-img-'))
-    const ctxWithAttachments = {
-      env: {},
-      logger: noopLogger,
-      config,
-      attachmentsDir: tempDir,
-    }
-    return xPostExperimentalHandler.fetch('https://x.com/maskjiro/status/2025677270057460027', ctxWithAttachments)
-  }
-
-  afterAll(async () => {
-    if (tempDir) await rm(tempDir, { recursive: true, force: true })
-  })
-
-  it('記事内の画像がattachmentsDir配下に保存される（Playwright成功時）、またはフォールバック', async () => {
-    const result = await setup()
-    const subDirs = await readdir(tempDir)
-    expect(subDirs.length).toBeGreaterThan(0)
-    const subDir = join(tempDir, subDirs[0])
-    const files = await readdir(subDir)
-    const articleImageFiles = files.filter((f) => f.startsWith('x-article-'))
-    // Playwright で記事取得成功時は画像ファイルが保存される
-    // フォールバック（title + previewText）時は画像なし
-    const hasFallbackContent = result.content.includes('###') && !result.content.match(/!\[.*\]\(.*x-article-.*\)/)
-    expect(articleImageFiles.length > 0 || hasFallbackContent).toBe(true)
-  }, ARTICLE_TIMEOUT)
-
-  it('contentに記事画像のローカルパスが含まれる（Playwright成功時）、またはフォールバックテキストが含まれる', async () => {
-    const result = await setup()
-    // Playwright 成功時: 画像のローカルパスが含まれる
-    // フォールバック時: 記事セクション（### 見出し）がテキストとして含まれる
-    const hasArticleImages = !!result.content.match(/!\[.*\]\(.*x-article-.*\)/)
-    const hasFallbackContent = result.content.includes('###')
-    expect(hasArticleImages || hasFallbackContent).toBe(true)
   }, ARTICLE_TIMEOUT)
 })
