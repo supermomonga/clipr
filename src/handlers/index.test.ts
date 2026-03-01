@@ -9,6 +9,8 @@ const OAUTH_ENV_KEYS = [
   'CLIPR_X_API_ACCESS_TOKEN_SECRET',
 ] as const
 
+const X_EXP_ENV_KEY = 'CLIPR_X_EXP_API_ENSURE_UNOFFICIAL_API'
+
 const baseCtx = {
   env: process.env as Record<string, string | undefined>,
   logger: createLogger({ level: 'error' as const, silent: true }),
@@ -16,10 +18,12 @@ const baseCtx = {
 
 describe('selectHandler()', () => {
   let savedApiToken: string | undefined
+  let savedExpEnv: string | undefined
   const savedOAuth: Record<string, string | undefined> = {}
 
   beforeEach(() => {
     savedApiToken = process.env.CLIPR_X_API_BEARER_TOKEN
+    savedExpEnv = process.env[X_EXP_ENV_KEY]
     for (const key of OAUTH_ENV_KEYS) {
       savedOAuth[key] = process.env[key]
     }
@@ -30,6 +34,8 @@ describe('selectHandler()', () => {
   afterEach(() => {
     if (savedApiToken !== undefined) process.env.CLIPR_X_API_BEARER_TOKEN = savedApiToken
     else delete process.env.CLIPR_X_API_BEARER_TOKEN
+    if (savedExpEnv !== undefined) process.env[X_EXP_ENV_KEY] = savedExpEnv
+    else delete process.env[X_EXP_ENV_KEY]
     for (const key of OAUTH_ENV_KEYS) {
       if (savedOAuth[key] !== undefined) process.env[key] = savedOAuth[key]
       else delete process.env[key]
@@ -49,6 +55,8 @@ describe('selectHandler()', () => {
   it('x-post が利用不可の場合、x-post-experimental にフォールバックする', async () => {
     delete process.env.CLIPR_X_API_BEARER_TOKEN
     for (const key of OAUTH_ENV_KEYS) delete process.env[key]
+    // x-post-experimental を有効化
+    process.env[X_EXP_ENV_KEY] = 'true'
     const handler = await selectHandler('https://x.com/user/status/123456789', baseCtx)
     expect(handler.name).toBe('x-post-experimental')
   })
