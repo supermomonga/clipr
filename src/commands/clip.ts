@@ -4,7 +4,27 @@ import { createLogger } from '../logger.js'
 import { selectHandler } from '../handlers/index.js'
 import { renderTemplate } from '../templates/index.js'
 import { createHandlerConfig } from '../config/index.js'
-import type { LogLevel } from '../types.js'
+import type { ClipData, Logger, LogLevel } from '../types.js'
+
+export interface ClipResult {
+  /** レンダリング済み Markdown */
+  content: string
+  /** 拡張子なしファイル名 */
+  filename: string
+  /** 使用されたハンドラー名 */
+  handlerName: string
+  /** テンプレート適用前の生データ */
+  clipData: ClipData
+}
+
+export interface ClipContentOptions {
+  template?: string
+  attachments?: string
+  verbose?: boolean
+  silent?: boolean
+  logLevel?: string
+  logger?: Logger
+}
 
 interface ClipOptions {
   template?: string
@@ -26,13 +46,13 @@ function sanitizeFilename(title: string): string {
     || 'untitled'
 }
 
-export async function clip(url: string, options: ClipOptions): Promise<void> {
-  const level = (options.verbose ? 'debug' : (options.logLevel ?? 'info')) as LogLevel
-  const logger = createLogger({ level, silent: options.silent ?? false })
+export async function clipContent(url: string, options?: ClipContentOptions): Promise<ClipResult> {
+  const level = (options?.verbose ? 'debug' : (options?.logLevel ?? 'info')) as LogLevel
+  const logger = options?.logger ?? createLogger({ level, silent: options?.silent ?? false })
 
   const baseCtx = {
     env: process.env as Record<string, string | undefined>,
-    attachmentsDir: options.attachments,
+    attachmentsDir: options?.attachments,
     logger,
   }
 
@@ -52,7 +72,7 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
   const clippedAt = new Date().toISOString()
 
   const rendered = await renderTemplate({
-    templateName: options.template,
+    templateName: options?.template,
     handlerName: handler.name,
     data: {
       ...clipData,
@@ -63,13 +83,36 @@ export async function clip(url: string, options: ClipOptions): Promise<void> {
     },
   })
 
+  const filename = clipData.filename ?? sanitizeFilename(clipData.title)
+
+  return {
+    content: rendered,
+    filename,
+    handlerName: handler.name,
+    clipData,
+  }
+}
+
+export async function clip(url: string, options: ClipOptions): Promise<void> {
+  const level = (options.verbose ? 'debug' : (options.logLevel ?? 'info')) as LogLevel
+  const logger = createLogger({ level, silent: options.silent ?? false })
+
+  const result = await clipContent(url, {
+    template: options.template,
+    attachments: options.attachments,
+    verbose: options.verbose,
+    silent: options.silent,
+    logLevel: options.logLevel,
+    logger,
+  })
+
   if (options.stdout) {
-    process.stdout.write(rendered)
+    process.stdout.write(result.content)
   } else {
-    const filename = options.name ?? clipData.filename ?? sanitizeFilename(clipData.title)
+    const filename = options.name ?? result.filename
     const dir = options.outputDir ?? '.'
     const filePath = join(dir, `${filename}.md`)
-    await writeFile(filePath, rendered, 'utf-8')
+    await writeFile(filePath, result.content, 'utf-8')
     logger.info(`保存しました: ${filePath}`)
   }
 }
