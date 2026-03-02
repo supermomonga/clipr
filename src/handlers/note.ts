@@ -22,23 +22,6 @@ const noteHandler: Handler = {
       ctx.logger.info('ページを読み込み中...')
       await page.goto(url, { waitUntil: 'networkidle' })
 
-      // note.com は遅延読み込みがあるため、ページ末尾までスクロール
-      ctx.logger.info('ページをスクロール中...')
-      await page.evaluate(async () => {
-        const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
-        let lastHeight = 0
-        while (true) {
-          window.scrollTo(0, document.documentElement.scrollHeight)
-          await delay(500)
-          const newHeight = document.documentElement.scrollHeight
-          if (newHeight === lastHeight) break
-          lastHeight = newHeight
-        }
-        window.scrollTo(0, 0)
-        await delay(300)
-      })
-      await page.waitForLoadState('networkidle').catch(() => {})
-
       const html = await page.content()
       const title = await page.title()
 
