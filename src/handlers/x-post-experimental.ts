@@ -5,6 +5,14 @@ import type { TweetApiUtilsData } from 'twitter-openapi-typescript'
 
 type UrlEntity = { url: string; expandedUrl?: string; displayUrl: string }
 
+function getUserIdentity(data: TweetApiUtilsData): { name: string; screenName: string } {
+  const identity = data.user.core
+  if (!identity) {
+    throw new Error(`ツイート ${data.tweet.restId} の投稿者情報が取得できませんでした`)
+  }
+  return identity
+}
+
 const ARTICLE_URL_RE = /https?:\/\/(?:x|twitter)\.com\/i\/articles?\/(\d+)/g
 
 function detectArticleUrls(text: string): { url: string; articleId: string }[] {
@@ -156,16 +164,14 @@ async function formatPost(
   if (!legacy) return ''
 
   const tweetId = data.tweet.restId
-  const userLegacy = data.user.legacy
-  const name = userLegacy.name
-  const username = userLegacy.screenName
+  const { name, screenName: username } = getUserIdentity(data)
   const createdAt = legacy.createdAt
 
   // 添付メディアの t.co URL を除去対象として収集
-  const mediaShortUrls = new Set((legacy.entities.media ?? []).map((m) => m.url))
+  const mediaShortUrls = new Set((legacy.entities?.media ?? []).map((m) => m.url))
 
   // t.co URL を展開し、引用ポストの末尾リンクと添付メディア URL を除去
-  let text = expandUrls(legacy.fullText, legacy.entities.urls as UrlEntity[])
+  let text = expandUrls(legacy.fullText, legacy.entities?.urls ?? [])
   if (legacy.quotedStatusPermalink) {
     text = text.replaceAll(legacy.quotedStatusPermalink.url, '')
   }
@@ -276,7 +282,7 @@ function buildMainThread(allData: TweetApiUtilsData[], focalTweetId: string): Tw
 function collectAuthorSelfReplies(data: TweetApiUtilsData, authorScreenName: string): TweetApiUtilsData[] {
   const result: TweetApiUtilsData[] = []
   for (const reply of data.replies) {
-    if (reply.user.legacy.screenName === authorScreenName) {
+    if (getUserIdentity(reply).screenName === authorScreenName) {
       result.push(reply)
       result.push(...collectAuthorSelfReplies(reply, authorScreenName))
     }
@@ -295,18 +301,18 @@ function flattenTweetTree(data: TweetApiUtilsData): TweetApiUtilsData[] {
 
 // サブツリーにメインスレッド参加者が含まれるかチェック
 function hasMainThreadParticipant(data: TweetApiUtilsData, screenNames: Set<string>): boolean {
-  if (screenNames.has(data.user.legacy.screenName)) return true
+  if (screenNames.has(getUserIdentity(data).screenName)) return true
   return data.replies.some((r) => hasMainThreadParticipant(r, screenNames))
 }
 
 // focal.replies からサブツリーを収集・フィルタリング
 function collectSubTrees(focal: TweetApiUtilsData, mainThreadScreenNames: Set<string>): TweetApiUtilsData[][] {
-  const authorScreenName = focal.user.legacy.screenName
+  const authorScreenName = getUserIdentity(focal).screenName
   const subTrees: TweetApiUtilsData[][] = []
 
   for (const reply of focal.replies) {
     // 同一著者のセルフリプライはメインスレッドに含まれるのでスキップ
-    if (reply.user.legacy.screenName === authorScreenName) continue
+    if (getUserIdentity(reply).screenName === authorScreenName) continue
 
     // メインスレッド参加者が含まれるサブツリーのみ
     if (hasMainThreadParticipant(reply, mainThreadScreenNames)) {
@@ -378,8 +384,7 @@ const xPostExperimentalHandler: Handler = {
     const focalLegacy = focal.tweet.legacy
     if (!focalLegacy) throw new Error('ツイートのデータが取得できませんでした')
 
-    const authorScreenName = focal.user.legacy.screenName
-    const authorName = focal.user.legacy.name
+    const { screenName: authorScreenName, name: authorName } = getUserIdentity(focal)
     ctx.logger.debug(`ツイート取得完了: @${authorScreenName}`)
 
     // attachmentsDir 配下に記事名サブディレクトリを作成
@@ -406,7 +411,7 @@ const xPostExperimentalHandler: Handler = {
     let subTrees: TweetApiUtilsData[][] = []
     if (isAuthenticated) {
       ctx.logger.info('サブツリーを構築中...')
-      const mainThreadScreenNames = new Set(mainThread.map((d) => d.user.legacy.screenName))
+      const mainThreadScreenNames = new Set(mainThread.map((d) => getUserIdentity(d).screenName))
       subTrees = collectSubTrees(focal, mainThreadScreenNames)
       ctx.logger.debug(`サブツリー: ${subTrees.length} 件`)
     }
@@ -421,7 +426,7 @@ const xPostExperimentalHandler: Handler = {
     for (const t of allTweets) {
       const tLegacy = t.tweet.legacy
       if (!tLegacy) continue
-      const expandedText = expandUrls(tLegacy.fullText, tLegacy.entities.urls as UrlEntity[])
+      const expandedText = expandUrls(tLegacy.fullText, tLegacy.entities?.urls ?? [])
       for (const { url: articleUrl, articleId } of detectArticleUrls(expandedText)) {
         if (!articleUrlsToFetch.has(articleId)) {
           articleUrlsToFetch.set(articleId, articleUrl)
@@ -497,7 +502,7 @@ const xPostExperimentalHandler: Handler = {
         for (let i = 0; i < mainThread.length; i++) {
           const t = mainThread[i]
           ctx.logger.info(`スナップショット ${i + 1}/${mainThread.length}: ${t.tweet.restId}`)
-          const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
+          const snap = await snapTweet(t.tweet.restId, getUserIdentity(t).screenName, attachmentsDir)
           if (snap) snaps.push(snap)
         }
         ctx.logger.info(`スナップショット取得完了: ${snaps.length}/${mainThread.length} 件成功`)
@@ -523,7 +528,7 @@ const xPostExperimentalHandler: Handler = {
           for (let k = 0; k < flattened.length; k++) {
             const t = flattened[k]
             ctx.logger.info(`スナップショット ${k + 1}/${flattened.length}: ${t.tweet.restId}`)
-            const snap = await snapTweet(t.tweet.restId, t.user.legacy.screenName, attachmentsDir)
+            const snap = await snapTweet(t.tweet.restId, getUserIdentity(t).screenName, attachmentsDir)
             if (snap) snaps.push(snap)
           }
           ctx.logger.info(`スナップショット取得完了: ${snaps.length}/${flattened.length} 件成功`)

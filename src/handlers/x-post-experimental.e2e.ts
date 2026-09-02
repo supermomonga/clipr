@@ -11,7 +11,7 @@ const config = createHandlerConfig('x-post-experimental', 'X_EXP_API', xPostExpe
 const ctx = { env: {}, logger: noopLogger, config }
 
 // https://x.com/i/status/2023227666313486771
-// SOU_BTC による引用ポスト（jacksonhinklle のポストを引用）
+// SOU_BTC による引用ポスト（jacksonhinkle のポストを引用）
 describe('xPostExperimentalHandler.fetch() — 引用ポスト (2023227666313486771)', () => {
   it('ポスト主の名前・usernameがtitleとcontentに含まれる', async () => {
     const result = await xPostExperimentalHandler.fetch('https://x.com/i/status/2023227666313486771', ctx)
@@ -29,7 +29,7 @@ describe('xPostExperimentalHandler.fetch() — 引用ポスト (2023227666313486
 
   it('引用先ポストの内容が含まれる', async () => {
     const result = await xPostExperimentalHandler.fetch('https://x.com/i/status/2023227666313486771', ctx)
-    expect(result.content).toContain('@jacksonhinklle')
+    expect(result.content).toContain('@jacksonhinkle')
     expect(result.content).toContain('BREAKING')
   })
 

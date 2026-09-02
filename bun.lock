@@ -12,7 +12,7 @@
         "jsdom": "^28.1.0",
         "smol-toml": "^1.6.0",
         "turndown": "^7.2.2",
-        "twitter-openapi-typescript": "^0.0.55",
+        "twitter-openapi-typescript": "^0.0.56",
       },
       "devDependencies": {
         "@types/bun": "latest",
@@ -158,9 +158,9 @@
 
     "turndown": ["turndown@7.2.2", "", { "dependencies": { "@mixmark-io/domino": "^2.2.0" } }, "sha512-1F7db8BiExOKxjSMU2b7if62D/XOyQyZbPKq/nUwopfgnHlqXHqQ0lvfUTeUIr1lZJzOPFn43dODyMSIfvWRKQ=="],
 
-    "twitter-openapi-typescript": ["twitter-openapi-typescript@0.0.55", "", { "dependencies": { "twitter-openapi-typescript-generated": "^0.0.38", "x-client-transaction-id-generater": "^0.0.7" } }, "sha512-VuvrUMHtMOWumTRxRxtr+MmTHExvtycKoR3cL9sY8L0ZQ5LhqlZVWnUyHW3hCwaSlfeiqQJPA8rWnW3GDUZHgg=="],
+    "twitter-openapi-typescript": ["twitter-openapi-typescript@0.0.56", "", { "dependencies": { "twitter-openapi-typescript-generated": "^0.0.40", "x-client-transaction-id-generater": "^0.0.7" } }, "sha512-uvl+cP2bje9WJoVOTmKo0ij0JZjuR49p1iFA3zsZPabfLuRpCdHBqdtgicKFYNkZQjYXLrCBoAWwipLk6FBx1A=="],
 
-    "twitter-openapi-typescript-generated": ["twitter-openapi-typescript-generated@0.0.38", "", {}, "sha512-7BvPYNeq7W1eAk6H1ZcQLZ8oyA9ma2OGT279+8BbeuNqFpITMK/odqhJbBsQ7dG/dgCcCTkRv49gShtUHCSxng=="],
+    "twitter-openapi-typescript-generated": ["twitter-openapi-typescript-generated@0.0.40", "", {}, "sha512-l8LUyuWRD/32BIwCNFdzFdyCxYnFAcS5qMS1NY7TFvpRjGiw6D/I107hpbfxrH/S/jZMVDSQbQY8TcUjk2b/EQ=="],
 
     "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 
