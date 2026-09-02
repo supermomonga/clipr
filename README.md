@@ -284,8 +284,11 @@ bun test
 bun tsc --noEmit
 
 # シングルバイナリのビルド
-bun build --compile --target=bun src/index.ts --outfile clipr
+bun run build
 ```
+
+Playwright が提供する Electron・WebDriver BiDi 向けの任意モジュールは、
+clipr の Chromium 実行では使用しないためビルド対象から除外しています。
 
 ### 対応プラットフォーム（ビルドターゲット）
 

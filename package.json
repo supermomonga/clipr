@@ -13,6 +13,7 @@
     }
   },
   "scripts": {
+    "build": "bun build --compile --target=bun src/index.ts --outfile clipr --external electron --external 'chromium-bidi/*'",
     "test:e2e": "bun test src/**/*.e2e.ts"
   },
   "files": ["src"],

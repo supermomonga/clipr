@@ -3,6 +3,19 @@ import { resolve, join } from 'node:path'
 import { homedir } from 'node:os'
 import Handlebars from 'handlebars'
 import type { ClipData } from '../types.js'
+import genericTemplate from './defaults/generic.hbs' with { type: 'text' }
+import githubRepoTemplate from './defaults/github-repo.hbs' with { type: 'text' }
+import noteTemplate from './defaults/note.hbs' with { type: 'text' }
+import xPostTemplate from './defaults/x-post.hbs' with { type: 'text' }
+import xPostExperimentalTemplate from './defaults/x-post-experimental.hbs' with { type: 'text' }
+
+const BUILTIN_TEMPLATES: Readonly<Record<string, string>> = {
+  generic: genericTemplate,
+  'github-repo': githubRepoTemplate,
+  note: noteTemplate,
+  'x-post': xPostTemplate,
+  'x-post-experimental': xPostExperimentalTemplate,
+}
 
 interface RenderOptions {
   templateName?: string
@@ -41,19 +54,7 @@ export async function renderTemplate(opts: RenderOptions): Promise<string> {
       (await readTemplateFile(join(globalDir, `${handlerName}.hbs`)))
 
     if (!templateSource) {
-      // ビルトインデフォルトテンプレート
-      const builtinPath = new URL(`./defaults/${handlerName}.hbs`, import.meta.url)
-      templateSource = await readTemplateFile(builtinPath.pathname)
-    }
-
-    if (!templateSource) {
-      // genericテンプレートにフォールバック
-      const genericPath = new URL('./defaults/generic.hbs', import.meta.url)
-      templateSource = await readTemplateFile(genericPath.pathname)
-    }
-
-    if (!templateSource) {
-      throw new Error('デフォルトテンプレートが見つかりません')
+      templateSource = BUILTIN_TEMPLATES[handlerName] ?? BUILTIN_TEMPLATES.generic
     }
   }
 
