@@ -1,5 +1,13 @@
-import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test'
+import { describe, it, expect, mock, beforeEach, afterEach, afterAll } from 'bun:test'
+import * as playwrightModule from 'playwright'
+import * as jsdomModule from 'jsdom'
+import * as readabilityModule from '@mozilla/readability'
 import type { ClipContext, Logger, HandlerConfig } from '../types.js'
+
+// mock.module は名前空間の束縛も書き換えるため、モック前にコピーを取っておく
+const actualPlaywright = { ...playwrightModule }
+const actualJsdom = { ...jsdomModule }
+const actualReadability = { ...readabilityModule }
 
 const noopLogger: Logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return noopLogger } }
 const noopConfig: HandlerConfig = { get() { return undefined } }
@@ -15,6 +23,13 @@ describe('generic handler', () => {
   })
 
   describe('fetch()', () => {
+    // mock.module はプロセス全体に残るため、他のテストファイルに漏れないよう実モジュールへ戻す
+    afterAll(() => {
+      mock.module('playwright', () => actualPlaywright)
+      mock.module('jsdom', () => actualJsdom)
+      mock.module('@mozilla/readability', () => actualReadability)
+    })
+
     it('fetches content using Playwright', async () => {
       const mockContent = '<html><body><article><h1>Test Title</h1><p>Test content</p></article></body></html>'
       const mockPageTitle = 'Test Page Title'

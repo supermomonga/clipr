@@ -2,6 +2,40 @@ import { mkdir } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { Handler, ClipContext, ClipData } from '../types.js'
 
+// note.com は SSR 時点で class="" / data-class="twitter-tweet" を返すため両方を対象にする
+const TWEET_BLOCKQUOTE_SELECTOR = 'blockquote.twitter-tweet, blockquote[data-class~="twitter-tweet"]'
+
+export function replaceTweetEmbeds(
+  doc: Document,
+  snapTweet: (tweetUrl: string, tweetId: string) => Element | null,
+): void {
+  for (const blockquote of [...doc.querySelectorAll(TWEET_BLOCKQUOTE_SELECTOR)]) {
+    let snapshot: Element | null = null
+    for (const a of blockquote.querySelectorAll('a')) {
+      const match = a.getAttribute('href')?.match(/^(https?:\/\/(?:x|twitter)\.com\/[^/]+\/status\/(\d+))/)
+      if (match) {
+        snapshot = snapTweet(match[1], match[2])
+        break
+      }
+    }
+
+    if (snapshot) {
+      blockquote.replaceWith(snapshot)
+    } else {
+      // Readability はリンク密度の高い div を削除するため、削除対象にならない形に整える
+      // - ラッパー div から出すため blockquote を figure の外に移動する
+      // - 連続する br を含む p は div に変換されるため br の位置で段落に分割する
+      blockquote.closest('figure')?.replaceWith(blockquote)
+      for (const p of blockquote.querySelectorAll('p')) {
+        p.outerHTML = p.innerHTML
+          .split(/(?:<br\s*\/?>\s*)+/)
+          .map((paragraph) => `<p>${paragraph}</p>`)
+          .join('')
+      }
+    }
+  }
+}
+
 const noteHandler: Handler = {
   name: 'note',
 
@@ -154,40 +188,34 @@ const noteHandler: Handler = {
         for (const div of [...doc.querySelectorAll('div.twitter-tweet-rendered')]) {
           div.remove()
         }
+      }
 
-        // 4. blockquote.twitter-tweet を twitter-snap 画像に置換
-        ctx.logger.info('Twitter 埋め込みを処理中...')
-        for (const blockquote of [...doc.querySelectorAll('blockquote.twitter-tweet')]) {
-          let tweetUrl: string | null = null
-          let tweetId: string | null = null
-          for (const a of blockquote.querySelectorAll('a')) {
-            const match = a.getAttribute('href')?.match(/^(https?:\/\/(?:x|twitter)\.com\/[^/]+\/status\/(\d+))/)
-            if (match) {
-              tweetUrl = match[1]
-              tweetId = match[2]
-              break
-            }
-          }
-          if (!tweetUrl || !tweetId) continue
+      // 4. Twitter 埋め込みを twitter-snap 画像に置換（attachmentsDir 未指定や失敗時は本文とリンクを残す）
+      ctx.logger.info('Twitter 埋め込みを処理中...')
+      const attachmentsDir = ctx.attachmentsDir
+      replaceTweetEmbeds(doc, (tweetUrl, tweetId) => {
+        if (!attachmentsDir) return null
 
-          const localPath = `${ctx.attachmentsDir}/x-post-${tweetId}.png`
+        const localPath = `${attachmentsDir}/x-post-${tweetId}.png`
+        try {
           const result = Bun.spawnSync(
-            ['npx', 'twitter-snap@latest', tweetUrl, '-o', `${ctx.attachmentsDir}/x-post-{id}.png`, '--sessionType', 'guest'],
+            ['npx', 'twitter-snap@latest', tweetUrl, '-o', `${attachmentsDir}/x-post-{id}.png`, '--sessionType', 'guest'],
             { timeout: 60000 },
           )
-
-          if (result.exitCode === 0) {
-            const anchor = doc.createElement('a')
-            anchor.setAttribute('href', tweetUrl)
-            const img = doc.createElement('img')
-            img.setAttribute('alt', `Tweet: ${tweetUrl}`)
-            setLocalSrc(img, localPath)
-            anchor.appendChild(img)
-            blockquote.replaceWith(anchor)
-          }
-          // 失敗時は blockquote をそのまま残す
+          if (result.exitCode !== 0) return null
+        } catch {
+          // npx が見つからない場合など
+          return null
         }
-      }
+
+        const anchor = doc.createElement('a')
+        anchor.setAttribute('href', tweetUrl)
+        const img = doc.createElement('img')
+        img.setAttribute('alt', `Tweet: ${tweetUrl}`)
+        setLocalSrc(img, localPath)
+        anchor.appendChild(img)
+        return anchor
+      })
 
       // Readability で本文抽出（加工済み DOM を使う）
       ctx.logger.info('本文を抽出中...')

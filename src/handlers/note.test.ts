@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'bun:test'
-import noteHandler from './note.js'
+import { JSDOM } from 'jsdom'
+import { Readability } from '@mozilla/readability'
+import noteHandler, { replaceTweetEmbeds } from './note.js'
 
 describe('content post-processing', () => {
   const normalize = (content: string) => {
@@ -86,3 +88,59 @@ describe('noteHandler.match()', () => {
   })
 })
 
+describe('replaceTweetEmbeds()', () => {
+  const TWEET_URL = 'https://twitter.com/note_PR/status/2025073067786207701'
+  const paragraph = '<p>これは本文の段落です。Readability が記事本文と判定できるよう、読点を含む十分な長さの文章を、何度も繰り返して記述しています。</p>'.repeat(5)
+  const tweetFigure = (blockquoteAttrs: string) => `
+    <figure data-src="https://x.com/note_PR/status/2025073067786207701" embedded-service="twitter">
+      <div data-name="embedContainer"><div data-embed-service="twitter"><span>
+        <blockquote ${blockquoteAttrs} data-dnt="true" align="center">
+          <p lang="ja" dir="ltr">ツイート本文の1段落目<br><br>2段落目 <a href="https://twitter.com/someone">@someone</a><a href="https://t.co/abc">https://t.co/abc</a></p>
+          — note (@note_PR) <a href="${TWEET_URL}?ref_src=twsrc%5Etfw">February 21, 2026</a>
+        </blockquote>
+      </span></div></div>
+    </figure>`
+  const createDoc = (body: string) =>
+    new JSDOM(`<!doctype html><html><head><title>記事</title></head><body><article>${body}</article></body></html>`, {
+      url: 'https://note.com/user/n/abc',
+    }).window.document
+
+  it.each([
+    ['class="" data-class="twitter-tweet"'],
+    ['class="twitter-tweet"'],
+  ])('スナップショットに置換する: %s', (attrs) => {
+    const doc = createDoc(paragraph + tweetFigure(attrs) + paragraph)
+    const calls: string[][] = []
+
+    replaceTweetEmbeds(doc, (tweetUrl, tweetId) => {
+      calls.push([tweetUrl, tweetId])
+      const img = doc.createElement('img')
+      img.setAttribute('src', '/local/x-post.png')
+      return img
+    })
+
+    expect(calls).toEqual([[TWEET_URL, '2025073067786207701']])
+    expect(doc.querySelector('blockquote')).toBeNull()
+    expect(doc.querySelector('figure img')?.getAttribute('src')).toBe('/local/x-post.png')
+  })
+
+  it('スナップショットがなければ本文とリンクが Readability の抽出後も残る', () => {
+    const doc = createDoc(paragraph + tweetFigure('class="" data-class="twitter-tweet"') + paragraph)
+
+    replaceTweetEmbeds(doc, () => null)
+    const content = new Readability(doc).parse()?.content ?? ''
+
+    expect(content).toContain('<p>ツイート本文の1段落目</p>')
+    expect(content).toContain('2段落目')
+    expect(content).toContain('https://t.co/abc')
+    expect(content).toContain(TWEET_URL)
+  })
+
+  it('対象外の blockquote は変更しない', () => {
+    const doc = createDoc(paragraph + '<figure><blockquote>引用</blockquote></figure>' + paragraph)
+
+    replaceTweetEmbeds(doc, () => null)
+
+    expect(doc.querySelector('figure blockquote')?.textContent).toBe('引用')
+  })
+})
