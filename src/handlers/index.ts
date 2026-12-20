@@ -4,12 +4,11 @@ import { homedir } from 'node:os'
 import type { Handler, ClipContext } from '../types.js'
 import { createHandlerConfig } from '../config/index.js'
 import xPostHandler from './x-post.js'
-import xPostExperimentalHandler from './x-post-experimental.js'
 import githubRepoHandler from './github-repo.js'
 import noteHandler from './note.js'
 import genericHandler from './generic.js'
 
-const BUILTIN_HANDLERS: Handler[] = [xPostHandler, xPostExperimentalHandler, githubRepoHandler, noteHandler]
+const BUILTIN_HANDLERS: Handler[] = [xPostHandler, githubRepoHandler, noteHandler]
 
 async function loadHandlersFromDir(dir: string): Promise<Handler[]> {
   try {

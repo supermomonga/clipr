@@ -116,7 +116,7 @@ clipr clip https://x.com/user/status/123456789 --name tweet --attachments ./_att
 NAME          SCOPE    PRIORITY  STATUS     REASON
 my-site       local    1         available
 internal      local    -         available
-x-tweet       builtin  -         unavailable  CLIPR_X_BEARER_TOKEN が設定されていません
+x-post        builtin  10        available
 github-repo   builtin  -         available
 generic       builtin  -         available
 ```
@@ -252,28 +252,26 @@ URL が与えられた際、マッチするハンドラーが選ばれて実行�
 
 ### X（Twitter）ツイートハンドラー（`x-post`）
 
-X のツイート URL からツイート内容を X API v2 で取得する。
+X のツイート URL からツイート内容を FxTwitter API v2（`https://api.fxtwitter.com/2/...`）で取得する。
 
 #### マッチ条件
 
 - `https://x.com/*/status/*`
 - `https://twitter.com/*/status/*`
+- `https://www.x.com/*/status/*` / `https://mobile.twitter.com/*/status/*` など
 
-#### 認証方式
+#### 認証
 
-OAuth 1.0a（ユーザー認証）と Bearer Token（App-only 認証）の2方式に対応。OAuth 1.0a の4環境変数が全てセットされていれば OAuth 1.0a を優先使用し、なければ Bearer Token にフォールバックする。OAuth 1.0a ではフォロー中の非公開アカウント（鍵アカ）のツイートも取得可能。
+認証情報は不要（環境変数・設定値なし）。`status.available` は常に `true`。
 
-#### 必要な環境変数
+#### 取得内容
 
-| 環境変数 | 説明 |
-|---|---|
-| `CLIPR_X_API_BEARER_TOKEN` | X API v2 の Bearer Token（App-only 認証） |
-| `CLIPR_X_API_CONSUMER_KEY` | OAuth 1.0a Consumer Key |
-| `CLIPR_X_API_CONSUMER_SECRET` | OAuth 1.0a Consumer Secret |
-| `CLIPR_X_API_ACCESS_TOKEN` | OAuth 1.0a Access Token |
-| `CLIPR_X_API_ACCESS_TOKEN_SECRET` | OAuth 1.0a Access Token Secret |
-
-OAuth 4変数または Bearer Token のいずれかが設定されていれば `status.available` は `true`。すべて未設定の場合はスキップされる。
+- メインスレッド（祖先ポスト・セルフリプライ）
+- 返信サブツリー（メインスレッド参加者が含まれるもの）
+- 引用ポスト
+- X 記事（API v2 の記事本文データから Markdown に変換）
+- メディア（画像・動画・GIF）。`ctx.attachmentsDir` 指定時はダウンロードしてローカルパスに置き換え
+- 投票
 
 #### `metadata` の内容
 
@@ -282,11 +280,14 @@ OAuth 4変数または Bearer Token のいずれかが設定されていれば `
 | `metadata.authorName` | string | 投稿者の表示名 |
 | `metadata.authorUsername` | string | 投稿者の @ユーザー名 |
 | `metadata.tweetId` | string | ツイート ID |
-| `metadata.createdAt` | string | 投稿日時（ISO 8601） |
+| `metadata.createdAt` | string | 投稿日時 |
 | `metadata.likeCount` | number | いいね数 |
 | `metadata.retweetCount` | number | リツイート数 |
 | `metadata.replyCount` | number | リプライ数 |
+| `metadata.quoteCount` | number | 引用ポスト数 |
 | `metadata.mediaUrls` | string[] | 添付メディアの URL 一覧 |
+| `metadata.viewCount` | number | 表示回数（取得できた場合） |
+| `metadata.bookmarkCount` | number | ブックマーク数（取得できた場合） |
 
 #### デフォルトテンプレート
 
@@ -299,9 +300,11 @@ username: "{{metadata.authorUsername}}"
 date: {{metadata.createdAt}}
 likes: {{metadata.likeCount}}
 retweets: {{metadata.retweetCount}}
+replies: {{metadata.replyCount}}
+quotes: {{metadata.quoteCount}}
 ---
 
-{{content}}
+{{{content}}}
 ```
 
 ---
@@ -598,12 +601,9 @@ interface ClipData {
 
 | 環境変数 | 用途 |
 |---|---|
-| `CLIPR_X_API_BEARER_TOKEN` | X API v2 Bearer Token（App-only 認証） |
-| `CLIPR_X_API_CONSUMER_KEY` | OAuth 1.0a Consumer Key |
-| `CLIPR_X_API_CONSUMER_SECRET` | OAuth 1.0a Consumer Secret |
-| `CLIPR_X_API_ACCESS_TOKEN` | OAuth 1.0a Access Token |
-| `CLIPR_X_API_ACCESS_TOKEN_SECRET` | OAuth 1.0a Access Token Secret |
 | `CLIPR_GITHUB_TOKEN` | GitHub Personal Access Token |
+
+`x-post` ハンドラーは FxTwitter API v2 を使用するため認証情報は不要。
 
 カスタムハンドラーは `ctx.env` 経由で任意の環境変数にアクセスできる。
 
@@ -622,13 +622,13 @@ src/
 ├── handlers/
 │   ├── index.ts          # ハンドラー探索・選択ロジック
 │   ├── generic.ts        # 汎用ハンドラー（Playwright + Readability）
-│   ├── x-tweet.ts        # X ツイートハンドラー
+│   ├── x-post.ts         # X ツイートハンドラー（FxTwitter API v2）
 │   └── github-repo.ts    # GitHub リポジトリハンドラー
 ├── templates/
 │   ├── index.ts          # テンプレート探索・レンダリングロジック
 │   └── defaults/         # 各ハンドラーのデフォルトテンプレート
 │       ├── generic.hbs
-│       ├── x-tweet.hbs
+│       ├── x-post.hbs
 │       └── github-repo.hbs
 └── types.ts              # 共通型定義（Handler, ClipData, ClipContext など）
 ```

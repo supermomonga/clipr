@@ -10,7 +10,7 @@ Obsidian などのノート管理ツールへの取り込みや、シェルス�
 - URL を入力して Markdown を出力
 - 汎用 Web サイト対応（Playwright + Readability.js によるヘッドレスブラウザレンダリング）
 - ビルトインハンドラー同梱
-  - **X（Twitter）ツイート** — X API v2 でツイート内容を取得
+  - **X（Twitter）ツイート** — FxTwitter API v2 でツイート内容を取得（API キー不要）
   - **GitHub リポジトリ** — GitHub API でメタデータと README を取得
 - Handlebars テンプレートで出力形式をカスタマイズ可能
 - カスタムハンドラー（プラグイン）機構
@@ -94,7 +94,7 @@ URL のコンテンツを取得して Markdown として出力します。
 ```
 NAME          SCOPE    PRIORITY  STATUS     REASON
 my-site       local    1         available
-x-tweet       builtin  -         unavailable  CLIPR_X_BEARER_TOKEN が設定されていません
+x-post        builtin  10        available
 github-repo   builtin  -         available
 generic       builtin  -         available
 ```
@@ -107,8 +107,9 @@ generic       builtin  -         available
 
 | 変数 | 用途 | 必須 |
 |---|---|---|
-| `CLIPR_X_BEARER_TOKEN` | X API v2 Bearer Token | `x-tweet` ハンドラーに必須 |
 | `CLIPR_GITHUB_TOKEN` | GitHub Personal Access Token | `github-repo` ハンドラーで任意（Rate Limit 緩和） |
+
+`x-post` ハンドラーは FxTwitter API v2 を使用するため、API キーや環境変数は不要です。
 
 `.env` ファイルの自動読み込みは行いません。
 
@@ -162,12 +163,13 @@ handler: {{handler}}
 Playwright（Chromium）でページをレンダリングし、Mozilla Readability.js で本文を抽出します。
 専用ハンドラーがマッチしない URL に対してフォールバックとして使用されます。
 
-#### X（Twitter）ツイートハンドラー（`x-tweet`）
+#### X（Twitter）ツイートハンドラー（`x-post`）
 
-X API v2 でツイート内容を取得します。`CLIPR_X_BEARER_TOKEN` の設定が必要です。
+FxTwitter API v2（`https://api.fxtwitter.com/2/...`）でツイート内容を取得します。API キーなどの認証情報は不要です。
 
 - マッチ条件: `https://x.com/*/status/*`, `https://twitter.com/*/status/*`
-- `metadata`: `authorName`, `authorUsername`, `tweetId`, `createdAt`, `likeCount`, `retweetCount`, `replyCount`, `mediaUrls`
+- スレッド（祖先・セルフリプライ）、引用ポスト、返信サブツリー、X 記事、メディア、投票を取得可能
+- `metadata`: `authorName`, `authorUsername`, `tweetId`, `createdAt`, `likeCount`, `retweetCount`, `replyCount`, `quoteCount`, `mediaUrls`
 
 #### GitHub リポジトリハンドラー（`github-repo`）
 
@@ -239,7 +241,7 @@ export default {
 
 1. ローカルカスタム（`./.clipr/handlers/`）— `priority` 値順
 2. グローバルカスタム（`~/.config/clipr/handlers/`）— `priority` 値順
-3. ビルトイン（`x-tweet`, `github-repo`）
+3. ビルトイン（`x-post`, `github-repo`, `note`）
 4. デフォルトフォールバック（`default.ts` → 組み込み `generic`）
 
 `status.available === false` のハンドラーは選択から除外されます。専用ハンドラーの処理失敗時はフォールバックせず exit code 1 で終了します。

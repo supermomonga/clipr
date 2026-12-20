@@ -7,14 +7,12 @@ import genericTemplate from './defaults/generic.hbs' with { type: 'text' }
 import githubRepoTemplate from './defaults/github-repo.hbs' with { type: 'text' }
 import noteTemplate from './defaults/note.hbs' with { type: 'text' }
 import xPostTemplate from './defaults/x-post.hbs' with { type: 'text' }
-import xPostExperimentalTemplate from './defaults/x-post-experimental.hbs' with { type: 'text' }
 
 const BUILTIN_TEMPLATES: Readonly<Record<string, string>> = {
   generic: genericTemplate,
   'github-repo': githubRepoTemplate,
   note: noteTemplate,
   'x-post': xPostTemplate,
-  'x-post-experimental': xPostExperimentalTemplate,
 }
 
 interface RenderOptions {

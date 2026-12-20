@@ -1,449 +1,875 @@
 import { mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { createHmac, randomBytes } from 'node:crypto'
 import type { Handler, ClipContext, ClipData } from '../types.js'
-
-// --- 型定義 ---
-
-interface TweetData {
-  id: string
-  text: string
-  created_at: string
-  author_id: string
-  conversation_id?: string
-  public_metrics: {
-    retweet_count: number
-    reply_count: number
-    like_count: number
-    quote_count: number
-  }
-  entities?: {
-    urls?: Array<{ start: number; end: number; url: string; expanded_url: string; display_url: string }>
-  }
-  referenced_tweets?: Array<{ type: 'quoted' | 'retweeted' | 'replied_to'; id: string }>
-  attachments?: {
-    media_keys?: string[]
-  }
-}
-
-interface UserData {
-  id: string
-  name: string
-  username: string
-}
-
-interface MediaData {
-  media_key: string
-  type: 'photo' | 'video' | 'animated_gif'
-  url?: string
-  preview_image_url?: string
-  alt_text?: string
-}
-
-interface Includes {
-  users?: UserData[]
-  media?: MediaData[]
-  tweets?: TweetData[]
-}
-
-interface TweetResponse {
-  data: TweetData
-  includes?: Includes
-}
-
-interface SearchResponse {
-  data?: TweetData[]
-  includes?: Includes
-  meta?: {
-    next_token?: string
-    result_count?: number
-  }
-}
-
-interface TweetNode {
-  tweet: TweetData
-  author: UserData
-  children: TweetNode[]
-}
-
-interface OAuthCredentials {
-  consumerKey: string
-  consumerSecret: string
-  accessToken: string
-  accessTokenSecret: string
-}
 
 // --- 定数 ---
 
-const TWEET_FIELDS = 'created_at,public_metrics,entities,referenced_tweets,attachments,conversation_id'
-const EXPANSIONS = 'author_id,attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id'
-const USER_FIELDS = 'name,username'
-const MEDIA_FIELDS = 'url,preview_image_url,type,alt_text'
-const MAX_CHAIN_LENGTH = 100
+const FX_API_BASE = 'https://api.fxtwitter.com'
+const STATUS_URL_RE = /^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/[^/]+\/status\/(\d+)/i
+const MAX_CONVERSATION_PAGES = 3
 
-const OAUTH_CONFIG_KEYS = ['consumer_key', 'consumer_secret', 'access_token', 'access_token_secret'] as const
+// --- FxTwitter API v2 型定義 ---
 
-// --- OAuth ユーティリティ ---
+interface FxAuthor {
+  type?: string
+  id: string
+  name: string
+  screen_name: string
+  avatar_url?: string | null
+  banner_url?: string | null
+  description?: string
+}
 
-function getOAuthCredentials(ctx: ClipContext): OAuthCredentials | null {
-  const values = OAUTH_CONFIG_KEYS.map((k) => ctx.config.get(k))
-  if (values.some((v) => !v)) return null
-  return {
-    consumerKey: values[0]!,
-    consumerSecret: values[1]!,
-    accessToken: values[2]!,
-    accessTokenSecret: values[3]!,
+interface FxVideoFormat {
+  container?: string
+  codec?: string
+  bitrate?: number
+  url?: string
+  size?: number
+  width?: number
+  height?: number
+}
+
+interface FxMediaItem {
+  id?: string
+  type?: string
+  format?: string
+  url?: string
+  width?: number
+  height?: number
+  altText?: string
+  thumbnail_url?: string | null
+  transcode_url?: string | null
+  duration?: number
+  filesize?: number
+  formats?: FxVideoFormat[] | { webp?: string; jpeg?: string }
+}
+
+interface FxMedia {
+  external?: {
+    type?: string
+    url: string
+    thumbnail_url?: string
+    width?: number
+    height?: number
   }
+  photos?: FxMediaItem[]
+  videos?: FxMediaItem[]
+  all?: FxMediaItem[]
+  mosaic?: FxMediaItem
+  broadcast?: Record<string, unknown>
 }
 
-function percentEncode(str: string): string {
-  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+interface FxPoll {
+  choices?: Array<{ label: string; count: number; percentage: number }>
+  total_votes?: number
+  ends_at?: string
+  time_left_en?: string
 }
 
-function generateNonce(): string {
-  return randomBytes(16).toString('hex')
+interface ArticleBlock {
+  key?: string
+  type?: string
+  text?: string
+  entityRanges?: Array<{ key: number | string; length: number; offset: number }>
+  inlineStyleRanges?: Array<{ length: number; offset: number; style: string }>
+  data?: Record<string, unknown>
 }
 
-function buildOAuthHeader(method: string, url: string, params: Record<string, string>, creds: OAuthCredentials): string {
-  const oauthParams: Record<string, string> = {
-    oauth_consumer_key: creds.consumerKey,
-    oauth_nonce: generateNonce(),
-    oauth_signature_method: 'HMAC-SHA1',
-    oauth_timestamp: Math.floor(Date.now() / 1000).toString(),
-    oauth_token: creds.accessToken,
-    oauth_version: '1.0',
-  }
-
-  // 全パラメータを結合してソート
-  const allParams = { ...params, ...oauthParams }
-  const sortedKeys = Object.keys(allParams).sort()
-  const paramString = sortedKeys.map((k) => `${percentEncode(k)}=${percentEncode(allParams[k])}`).join('&')
-
-  // 署名ベース文字列
-  const baseString = `${method.toUpperCase()}&${percentEncode(url)}&${percentEncode(paramString)}`
-
-  // 署名キー
-  const signingKey = `${percentEncode(creds.consumerSecret)}&${percentEncode(creds.accessTokenSecret)}`
-
-  // HMAC-SHA1 署名
-  const signature = createHmac('sha1', signingKey).update(baseString).digest('base64')
-  oauthParams.oauth_signature = signature
-
-  // Authorization ヘッダー組み立て
-  const headerParts = Object.keys(oauthParams)
-    .sort()
-    .map((k) => `${percentEncode(k)}="${percentEncode(oauthParams[k])}"`)
-  return `OAuth ${headerParts.join(', ')}`
+interface ArticleEntity {
+  type?: string
+  data?: Record<string, unknown>
 }
 
-// --- 認証・API ヘルパー ---
-
-function getAuthHeader(
-  method: string,
-  apiUrl: string,
-  params: Record<string, string>,
-  oauthCreds: OAuthCredentials | null,
-  bearerToken: string | undefined,
-): string {
-  if (oauthCreds) {
-    return buildOAuthHeader(method, apiUrl, params, oauthCreds)
-  }
-  return `Bearer ${bearerToken}`
+interface ArticleContent {
+  blocks?: ArticleBlock[]
+  entityMap?: Array<{ key?: string | number; value?: ArticleEntity }> | Record<string, ArticleEntity>
 }
 
-async function fetchTweet(
-  tweetId: string,
-  oauthCreds: OAuthCredentials | null,
-  bearerToken: string | undefined,
-): Promise<TweetResponse> {
-  const queryParams: Record<string, string> = {
-    'tweet.fields': TWEET_FIELDS,
-    expansions: EXPANSIONS,
-    'user.fields': USER_FIELDS,
-    'media.fields': MEDIA_FIELDS,
-  }
-  const params = new URLSearchParams(queryParams)
-  const apiUrl = `https://api.x.com/2/tweets/${tweetId}`
-  const authHeader = getAuthHeader('GET', apiUrl, queryParams, oauthCreds, bearerToken)
-
-  const response = await globalThis.fetch(`${apiUrl}?${params}`, {
-    headers: { Authorization: authHeader },
-  })
-
-  if (!response.ok) {
-    throw new Error(`X API エラー: ${response.status} ${response.statusText}`)
-  }
-
-  const json = (await response.json()) as TweetResponse
-  if (!json.data) throw new Error('ツイートが見つかりませんでした')
-
-  return json
-}
-
-async function searchConversationTweets(
-  conversationId: string,
-  oauthCreds: OAuthCredentials | null,
-  bearerToken: string | undefined,
-): Promise<{ tweets: TweetData[]; includes: Includes }> {
-  const allTweets: TweetData[] = []
-  const accumulatedIncludes: Includes = {}
-  let nextToken: string | undefined
-
-  do {
-    const queryParams: Record<string, string> = {
-      query: `conversation_id:${conversationId}`,
-      'tweet.fields': TWEET_FIELDS,
-      expansions: EXPANSIONS,
-      'user.fields': USER_FIELDS,
-      'media.fields': MEDIA_FIELDS,
-      max_results: '100',
+interface ArticleMediaEntity {
+  id?: string
+  media_key?: string
+  media_id?: string
+  media_info?: {
+    __typename?: string
+    original_img_url?: string
+    original_img_height?: number
+    original_img_width?: number
+    media_url?: string
+    media_url_https?: string
+    ext_alt_text?: string | null
+    video_info?: {
+      variants?: Array<{ bitrate?: number; content_type?: string; url: string }>
     }
-    if (nextToken) queryParams.next_token = nextToken
-
-    const params = new URLSearchParams(queryParams)
-    const apiUrl = 'https://api.x.com/2/tweets/search/recent'
-    const authHeader = getAuthHeader('GET', apiUrl, queryParams, oauthCreds, bearerToken)
-
-    const response = await globalThis.fetch(`${apiUrl}?${params}`, {
-      headers: { Authorization: authHeader },
-    })
-
-    if (!response.ok) {
-      throw new Error(`X API 検索エラー: ${response.status} ${response.statusText}`)
-    }
-
-    const json = (await response.json()) as SearchResponse
-    if (json.data) allTweets.push(...json.data)
-    mergeIncludes(accumulatedIncludes, json.includes)
-    nextToken = json.meta?.next_token
-  } while (nextToken)
-
-  return { tweets: allTweets, includes: accumulatedIncludes }
+  }
 }
 
-// --- メディアダウンロード ---
+interface FxArticle {
+  id: string
+  title?: string
+  preview_text?: string
+  created_at?: string
+  modified_at?: string
+  cover_media?: ArticleMediaEntity
+  content?: ArticleContent
+  media_entities?: ArticleMediaEntity[]
+}
 
-async function downloadMedia(
-  media: MediaData,
-  attachmentsDir: string,
-): Promise<string | null> {
-  const url = media.url ?? media.preview_image_url
-  if (!url) return null
+interface FxReplyingTo {
+  screen_name?: string
+  status?: string
+  url?: string
+  profile_url?: string
+}
+
+interface FxStatus {
+  type: 'status'
+  id: string
+  url: string
+  text: string
+  created_at: string
+  created_timestamp: number
+  likes: number
+  reposts: number
+  quotes: number
+  replies: number
+  author: FxAuthor
+  media?: FxMedia | null
+  quote?: FxStatus | FxTombstone | null
+  poll?: FxPoll | null
+  article?: FxArticle | null
+  raw_text?: {
+    text?: string
+    display_text_range?: [number, number]
+    facets?: Array<Record<string, unknown>>
+  }
+  lang?: string | null
+  possibly_sensitive?: boolean
+  replying_to?: FxReplyingTo | null
+  source?: string | null
+  embed_card?: string
+  provider?: string
+  views?: number | null
+  bookmarks?: number | null
+  is_note_tweet?: boolean
+  community_note?: { text?: string } | null
+}
+
+interface FxTombstone {
+  type: 'tombstone'
+  provider?: string
+  reason?: 'deleted' | 'suspended' | 'private' | 'blocked' | 'unavailable' | string
+  message?: string
+  id?: string
+  url?: string
+  author?: FxAuthor
+}
+
+interface FxThreadResponse {
+  code: number
+  message?: string
+  status: FxStatus | FxTombstone | null
+  thread: Array<FxStatus | FxTombstone> | null
+  author: FxAuthor | null
+}
+
+interface FxConversationResponse extends FxThreadResponse {
+  replies: Array<FxStatus | FxTombstone> | null
+  cursor?: { bottom?: string | null } | null
+}
+
+// --- 正規化メディア ---
+
+type MediaKind = 'photo' | 'video' | 'gif' | 'link'
+
+interface NormalizedMedia {
+  kind: MediaKind
+  url: string
+  thumbnailUrl?: string
+  alt: string
+  ext: string
+}
+
+interface RenderContext {
+  clipCtx: ClipContext
+  attachmentsDir?: string
+  mediaCache: Map<string, string | null>
+  attachmentIndex: number
+}
+
+// --- 型ガード・ユーティリティ ---
+
+function isStatus(value: FxStatus | FxTombstone | null | undefined): value is FxStatus {
+  return !!value && typeof value === 'object' && (value as { type?: string }).type === 'status'
+}
+
+function isTombstone(value: FxStatus | FxTombstone | null | undefined): value is FxTombstone {
+  return !!value && typeof value === 'object' && (value as { type?: string }).type === 'tombstone'
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function imageExtension(url: string, format?: string): string {
+  if (format) {
+    const fromFormat = (format.includes('/') ? format.split('/').pop() : format)?.toLowerCase()
+    if (fromFormat && /^[a-z0-9]+$/.test(fromFormat)) {
+      return fromFormat === 'jpeg' ? 'jpg' : fromFormat
+    }
+  }
   try {
-    const originalName = basename(new URL(url).pathname) || 'attachment.jpg'
-    let filename = originalName
-    let i = 1
-    while (existsSync(join(attachmentsDir, filename))) {
-      const dotIdx = originalName.lastIndexOf('.')
-      if (dotIdx > 0) {
-        filename = `${originalName.slice(0, dotIdx)}-${i}${originalName.slice(dotIdx)}`
-      } else {
-        filename = `${originalName}-${i}`
-      }
-      i++
-    }
-    const res = await globalThis.fetch(url)
-    if (!res.ok) return null
-    await Bun.write(join(attachmentsDir, filename), await res.arrayBuffer())
-    return join(attachmentsDir, filename)
+    const ext = new URL(url).pathname.split('.').pop()?.toLowerCase()
+    if (ext && /^[a-z0-9]{1,5}$/.test(ext)) return ext
   } catch {
+    // URL として解釈できない場合はフォールバック
+  }
+  return 'jpg'
+}
+
+function pickVideoUrl(item: FxMediaItem): string | undefined {
+  const formats = Array.isArray(item.formats) ? item.formats : []
+  const mp4s = formats.filter((f) => f.url && f.container === 'mp4')
+  if (mp4s.length > 0) {
+    const h264 = mp4s.filter((f) => !f.codec || f.codec === 'h264')
+    const candidates = h264.length > 0 ? h264 : mp4s
+    return candidates.reduce((best, current) =>
+      (current.bitrate ?? 0) > (best.bitrate ?? 0) ? current : best,
+    ).url
+  }
+  return item.url
+}
+
+function normalizeMedia(media: FxMedia | null | undefined): NormalizedMedia[] {
+  if (!media) return []
+
+  const result: NormalizedMedia[] = []
+  const add = (item: NormalizedMedia) => {
+    if (!item.url) return
+    if (!result.some((existing) => existing.url === item.url)) result.push(item)
+  }
+
+  if (Array.isArray(media.all) && media.all.length > 0) {
+    for (const item of media.all) {
+      if (!item) continue
+      if (item.type === 'photo') {
+        if (item.url) {
+          add({
+            kind: 'photo',
+            url: item.url,
+            alt: item.altText ?? '',
+            ext: imageExtension(item.url, item.format),
+          })
+        }
+      } else if (item.type === 'video' || item.type === 'gif') {
+        const url = pickVideoUrl(item)
+        if (url) {
+          add({
+            kind: item.type === 'gif' ? 'gif' : 'video',
+            url,
+            thumbnailUrl: item.thumbnail_url ?? undefined,
+            alt: item.altText ?? '',
+            ext: 'mp4',
+          })
+        }
+      } else if (item.type === 'mosaic_photo') {
+        const formats = item.formats
+        const url =
+          formats && !Array.isArray(formats)
+            ? (formats.jpeg ?? formats.webp ?? item.url)
+            : item.url
+        if (url) {
+          add({
+            kind: 'photo',
+            url,
+            alt: item.altText ?? '',
+            ext: imageExtension(url),
+          })
+        }
+      } else if (item.url) {
+        add({
+          kind: item.type?.includes('video') ? 'video' : 'photo',
+          url: item.url,
+          thumbnailUrl: item.thumbnail_url ?? undefined,
+          alt: item.altText ?? '',
+          ext: item.type?.includes('video') ? 'mp4' : imageExtension(item.url, item.format),
+        })
+      }
+    }
+  }
+
+  if (result.length === 0) {
+    for (const photo of media.photos ?? []) {
+      if (!photo?.url) continue
+      add({
+        kind: 'photo',
+        url: photo.url,
+        alt: photo.altText ?? '',
+        ext: imageExtension(photo.url, photo.format),
+      })
+    }
+    for (const video of media.videos ?? []) {
+      const url = pickVideoUrl(video)
+      if (!url) continue
+      add({
+        kind: video.type === 'gif' ? 'gif' : 'video',
+        url,
+        thumbnailUrl: video.thumbnail_url ?? undefined,
+        alt: video.altText ?? '',
+        ext: 'mp4',
+      })
+    }
+  }
+
+  if (result.length === 0 && media.mosaic) {
+    const formats = media.mosaic.formats
+    const url =
+      formats && !Array.isArray(formats)
+        ? (formats.jpeg ?? formats.webp ?? media.mosaic.url)
+        : media.mosaic.url
+    if (url) {
+      add({
+        kind: 'photo',
+        url,
+        alt: media.mosaic.altText ?? '',
+        ext: imageExtension(url),
+      })
+    }
+  }
+
+  if (result.length === 0 && media.external?.url) {
+    add({
+      kind: 'link',
+      url: media.external.url,
+      thumbnailUrl: media.external.thumbnail_url,
+      alt: '',
+      ext: 'mp4',
+    })
+  }
+
+  return result
+}
+
+function normalizeArticleMediaEntity(
+  entity: ArticleMediaEntity,
+  fallbackAlt?: string,
+): NormalizedMedia | null {
+  const info = entity.media_info
+  if (!info) return null
+
+  const alt = info.ext_alt_text ?? fallbackAlt ?? ''
+
+  if (info.__typename === 'ApiVideo' || info.__typename === 'ApiGif') {
+    const mp4s = (info.video_info?.variants ?? []).filter(
+      (v) => v.url && v.content_type === 'video/mp4',
+    )
+    const best =
+      mp4s.length > 0
+        ? mp4s.reduce((a, b) => ((b.bitrate ?? 0) > (a.bitrate ?? 0) ? b : a))
+        : undefined
+    const url = best?.url ?? info.media_url_https ?? info.media_url
+    if (!url) return null
+    return {
+      kind: info.__typename === 'ApiGif' ? 'gif' : 'video',
+      url,
+      thumbnailUrl: info.media_url_https ?? info.media_url ?? undefined,
+      alt,
+      ext: 'mp4',
+    }
+  }
+
+  const url = info.original_img_url ?? info.media_url_https ?? info.media_url
+  if (!url) return null
+  return {
+    kind: 'photo',
+    url,
+    alt,
+    ext: imageExtension(url),
+  }
+}
+
+function sanitizeAlt(alt: string): string {
+  return alt.replace(/[[\]\r\n]/g, ' ').trim()
+}
+
+// --- API 呼び出し ---
+
+async function fetchJson<T>(url: string): Promise<T> {
+  let response: Response
+  try {
+    response = await globalThis.fetch(url, {
+      headers: { Accept: 'application/json' },
+    })
+  } catch (error) {
+    throw new Error(`FxTwitter API リクエストエラー: ${errorMessage(error)}`)
+  }
+
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    throw new Error(`FxTwitter API エラー: ${response.status} ${response.statusText}`)
+  }
+
+  const payload = (data && typeof data === 'object' ? data : {}) as {
+    code?: number
+    message?: string
+  }
+  if (!response.ok || (typeof payload.code === 'number' && payload.code !== 200)) {
+    const code = payload.code ?? response.status
+    const message = payload.message ?? response.statusText
+    throw new Error(`FxTwitter API エラー: ${code} ${message}`.trim())
+  }
+
+  return data as T
+}
+
+async function fetchThread(tweetId: string): Promise<FxThreadResponse> {
+  return fetchJson<FxThreadResponse>(`${FX_API_BASE}/2/thread/${tweetId}`)
+}
+
+async function fetchConversationReplies(tweetId: string): Promise<FxStatus[]> {
+  const collected = new Map<string, FxStatus>()
+  let cursor: string | undefined
+
+  for (let page = 0; page < MAX_CONVERSATION_PAGES; page++) {
+    const params = new URLSearchParams()
+    if (cursor) params.set('cursor', cursor)
+    const query = params.size > 0 ? `?${params.toString()}` : ''
+    const json = await fetchJson<FxConversationResponse>(
+      `${FX_API_BASE}/2/conversation/${tweetId}${query}`,
+    )
+
+    for (const reply of json.replies ?? []) {
+      if (isStatus(reply)) collected.set(reply.id, reply)
+    }
+
+    cursor = json.cursor?.bottom ?? undefined
+    if (!cursor) break
+  }
+
+  return [...collected.values()]
+}
+
+// --- 添付ファイルダウンロード ---
+
+async function downloadAttachment(
+  url: string,
+  ext: string,
+  renderCtx: RenderContext,
+): Promise<string | null> {
+  const dir = renderCtx.attachmentsDir
+  if (!dir) return null
+
+  try {
+    const urlPath = new URL(url).pathname
+    const base = basename(urlPath)
+    const originalName = /\.[A-Za-z0-9]{1,5}$/.test(base)
+      ? base
+      : `attachment-${++renderCtx.attachmentIndex}.${ext}`
+
+    let filename = originalName
+    let suffix = 1
+    while (existsSync(join(dir, filename))) {
+      const dotIndex = originalName.lastIndexOf('.')
+      filename =
+        dotIndex > 0
+          ? `${originalName.slice(0, dotIndex)}-${suffix}${originalName.slice(dotIndex)}`
+          : `${originalName}-${suffix}`
+      suffix++
+    }
+
+    const response = await globalThis.fetch(url)
+    if (!response.ok) return null
+
+    await Bun.write(join(dir, filename), await response.arrayBuffer())
+    renderCtx.clipCtx.logger.debug(`添付ファイルを保存: ${join(dir, filename)}`)
+    return join(dir, filename)
+  } catch (error) {
+    renderCtx.clipCtx.logger.debug(`添付ファイルのダウンロードに失敗: ${errorMessage(error)}`)
     return null
   }
 }
 
-// --- データユーティリティ ---
-
-function mergeIncludes(accumulated: Includes, newIncludes?: Includes): void {
-  if (!newIncludes) return
-  if (newIncludes.users) {
-    const existing = new Set(accumulated.users?.map((u) => u.id))
-    for (const user of newIncludes.users) {
-      if (!existing.has(user.id)) {
-        accumulated.users = accumulated.users ?? []
-        accumulated.users.push(user)
-        existing.add(user.id)
-      }
-    }
+async function resolveMediaSrc(
+  url: string,
+  ext: string,
+  renderCtx: RenderContext,
+): Promise<string> {
+  if (!renderCtx.attachmentsDir) return url
+  if (renderCtx.mediaCache.has(url)) {
+    return renderCtx.mediaCache.get(url) ?? url
   }
-  if (newIncludes.media) {
-    const existing = new Set(accumulated.media?.map((m) => m.media_key))
-    for (const media of newIncludes.media) {
-      if (!existing.has(media.media_key)) {
-        accumulated.media = accumulated.media ?? []
-        accumulated.media.push(media)
-        existing.add(media.media_key)
-      }
-    }
-  }
-  if (newIncludes.tweets) {
-    const existing = new Set(accumulated.tweets?.map((t) => t.id))
-    for (const tweet of newIncludes.tweets) {
-      if (!existing.has(tweet.id)) {
-        accumulated.tweets = accumulated.tweets ?? []
-        accumulated.tweets.push(tweet)
-        existing.add(tweet.id)
-      }
-    }
-  }
+  const localPath = await downloadAttachment(url, ext, renderCtx)
+  renderCtx.mediaCache.set(url, localPath)
+  return localPath ?? url
 }
 
-function expandUrls(text: string, urls?: TweetData['entities']): string {
-  if (!urls?.urls) return text
-  let result = text
-  for (const u of urls.urls) {
-    result = result.replaceAll(u.url, u.expanded_url ?? u.display_url)
+async function renderMedia(media: NormalizedMedia, renderCtx: RenderContext): Promise<string> {
+  const alt = sanitizeAlt(media.alt)
+
+  if (media.kind === 'photo') {
+    const src = await resolveMediaSrc(media.url, media.ext, renderCtx)
+    return `![${alt}](${src})`
   }
-  return result
+
+  if (media.kind === 'video' || media.kind === 'gif') {
+    const videoSrc = await resolveMediaSrc(media.url, media.ext, renderCtx)
+    if (media.thumbnailUrl) {
+      const thumbnailSrc = await resolveMediaSrc(
+        media.thumbnailUrl,
+        imageExtension(media.thumbnailUrl),
+        renderCtx,
+      )
+      return `[![${alt}](${thumbnailSrc})](${videoSrc})`
+    }
+    return `[${alt || (media.kind === 'gif' ? 'GIF' : '動画')}](${videoSrc})`
+  }
+
+  if (media.thumbnailUrl) {
+    return `[![${alt}](${media.thumbnailUrl})](${media.url})`
+  }
+  return `[${alt || media.url}](${media.url})`
 }
 
-function formatTweet(
-  tweet: TweetData,
-  author: UserData,
-  includes?: Includes,
-  quoteDepth = 0,
-  mediaPathMap?: Map<string, string>,
-): string {
-  const prefix = quoteDepth > 0 ? '> '.repeat(quoteDepth) : ''
-  const lines: string[] = []
+// --- X 記事 (Draft.js) の Markdown 変換 ---
 
-  let text = expandUrls(tweet.text, tweet.entities)
+function getArticleEntityMap(content: ArticleContent | undefined): Map<string, ArticleEntity> {
+  const map = new Map<string, ArticleEntity>()
+  const entityMap = content?.entityMap
+  if (!entityMap) return map
 
-  // 引用ポストの展開 URL を除去
-  const quotedRef = tweet.referenced_tweets?.find((r) => r.type === 'quoted')
-  if (quotedRef && tweet.entities?.urls) {
-    for (const u of tweet.entities.urls) {
-      if (u.expanded_url.includes(`/status/${quotedRef.id}`)) {
-        text = text.replaceAll(u.expanded_url, '')
-      }
+  if (Array.isArray(entityMap)) {
+    for (const entry of entityMap) {
+      if (!entry || entry.key === undefined) continue
+      if (entry.value) map.set(String(entry.key), entry.value)
+    }
+  } else {
+    for (const [key, value] of Object.entries(entityMap)) {
+      if (value) map.set(String(key), value)
     }
   }
-  text = text.trim()
 
-  lines.push(`${prefix}**${author.name}** (@${author.username})  ${tweet.created_at}`)
-  lines.push(prefix)
-  for (const line of text.split('\n')) {
-    lines.push(prefix + line)
+  return map
+}
+
+function renderInlineBlockText(block: ArticleBlock, entityMap: Map<string, ArticleEntity>): string {
+  const text = block.text ?? ''
+  if (!text) return ''
+
+  const styles = (block.inlineStyleRanges ?? []).filter((r) => r && r.length > 0)
+  const entities = (block.entityRanges ?? []).filter((r) => r && r.length > 0)
+
+  const boundaries = new Set<number>([0, text.length])
+  const addBoundary = (value: number) => {
+    boundaries.add(Math.max(0, Math.min(text.length, value)))
+  }
+  for (const range of styles) {
+    addBoundary(range.offset)
+    addBoundary(range.offset + range.length)
+  }
+  for (const range of entities) {
+    addBoundary(range.offset)
+    addBoundary(range.offset + range.length)
   }
 
-  // メディア参照の挿入
-  if (tweet.attachments?.media_keys && includes?.media) {
-    for (const key of tweet.attachments.media_keys) {
-      const media = includes.media.find((m) => m.media_key === key)
-      if (media) {
-        const src = mediaPathMap?.get(key) ?? media.url ?? media.preview_image_url
-        if (src) {
-          lines.push(prefix)
-          lines.push(`${prefix}![${media.alt_text ?? ''}](${src})`)
+  const points = [...boundaries].sort((a, b) => a - b)
+  let output = ''
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const start = points[i]
+    const end = points[i + 1]
+    if (start === end) continue
+
+    let segment = text.slice(start, end)
+    if (!segment) continue
+
+    const activeStyles = new Set(
+      styles
+        .filter((range) => range.offset <= start && range.offset + range.length >= end)
+        .map((range) => range.style),
+    )
+    if (activeStyles.has('Bold')) segment = `**${segment}**`
+    if (activeStyles.has('Italic')) segment = `*${segment}*`
+    if (activeStyles.has('Strikethrough')) segment = `~~${segment}~~`
+    if (activeStyles.has('Code')) segment = `\`${segment}\``
+
+    const entityRange = entities.find(
+      (range) => range.offset <= start && range.offset + range.length >= end,
+    )
+    if (entityRange) {
+      const entity = entityMap.get(String(entityRange.key))
+      if (entity?.type === 'LINK') {
+        const url = typeof entity.data?.url === 'string' ? entity.data.url : undefined
+        if (url && segment !== url) {
+          segment = `[${segment}](${url})`
         }
       }
     }
+
+    output += segment
   }
 
-  // 引用ポストの展開
-  if (quotedRef && includes?.tweets) {
-    const quotedTweet = includes.tweets.find((t) => t.id === quotedRef.id)
-    if (quotedTweet) {
-      const quotedAuthor = includes?.users?.find((u) => u.id === quotedTweet.author_id)
-      if (quotedAuthor) {
-        lines.push(prefix)
-        lines.push(`${prefix}> 引用:`)
-        lines.push(formatTweet(quotedTweet, quotedAuthor, includes, quoteDepth + 1, mediaPathMap))
+  return output
+}
+
+function getAtomicMediaEntities(
+  block: ArticleBlock,
+  entityMap: Map<string, ArticleEntity>,
+  article: FxArticle,
+): ArticleMediaEntity[] {
+  const entities: ArticleMediaEntity[] = []
+
+  for (const range of block.entityRanges ?? []) {
+    const entity = entityMap.get(String(range.key))
+    if (entity?.type !== 'MEDIA') continue
+
+    const data = entity.data as
+      | { mediaItems?: Array<{ mediaId?: string; localMediaId?: string }> }
+      | undefined
+    for (const item of data?.mediaItems ?? []) {
+      const mediaId = item.mediaId
+      if (!mediaId) continue
+      const found = article.media_entities?.find(
+        (m) => m.media_id === mediaId || m.id === mediaId,
+      )
+      if (found) entities.push(found)
+    }
+  }
+
+  return entities
+}
+
+async function renderArticleBlock(
+  block: ArticleBlock,
+  entityMap: Map<string, ArticleEntity>,
+  article: FxArticle,
+  renderCtx: RenderContext,
+): Promise<string> {
+  const type = block.type ?? 'unstyled'
+
+  if (type === 'atomic') {
+    const mediaEntities = getAtomicMediaEntities(block, entityMap, article)
+    const renderedMedia: string[] = []
+    for (const entity of mediaEntities) {
+      const media = normalizeArticleMediaEntity(entity)
+      if (media) renderedMedia.push(await renderMedia(media, renderCtx))
+    }
+    if (renderedMedia.length > 0) return renderedMedia.join('\n\n')
+
+    const fallback = renderInlineBlockText(block, entityMap).trim()
+    return fallback && fallback !== ' ' ? fallback : ''
+  }
+
+  if (type === 'code-block') {
+    return `\`\`\`\n${block.text ?? ''}\n\`\`\``
+  }
+
+  const text = renderInlineBlockText(block, entityMap)
+  if (!text) return ''
+
+  switch (type) {
+    case 'header-one':
+      return `# ${text}`
+    case 'header-two':
+      return `## ${text}`
+    case 'header-three':
+      return `### ${text}`
+    case 'header-four':
+      return `#### ${text}`
+    case 'header-five':
+      return `##### ${text}`
+    case 'header-six':
+      return `###### ${text}`
+    case 'blockquote':
+      return text
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n')
+    case 'unordered-list-item':
+      return `- ${text}`
+    case 'ordered-list-item':
+      return `1. ${text}`
+    default:
+      return text
+  }
+}
+
+async function renderArticle(article: FxArticle, renderCtx: RenderContext): Promise<string> {
+  const articleUrl = `https://x.com/i/article/${article.id}`
+  const title = article.title?.trim() || 'X Article'
+  const lines: string[] = [`### [${sanitizeAlt(title)}](${articleUrl})`]
+
+  const coverMediaId = article.cover_media?.media_id
+  const coverReferencedInContent = coverMediaId
+    ? article.media_entities?.some((m) => m.media_id === coverMediaId)
+    : false
+  const cover = article.cover_media
+    ? normalizeArticleMediaEntity(article.cover_media)
+    : null
+  if (cover && !coverReferencedInContent) {
+    lines.push('', await renderMedia(cover, renderCtx))
+  }
+
+  const entityMap = getArticleEntityMap(article.content)
+  const bodyParts: string[] = []
+  for (const block of article.content?.blocks ?? []) {
+    const rendered = await renderArticleBlock(block, entityMap, article, renderCtx)
+    if (rendered.trim()) bodyParts.push(rendered)
+  }
+
+  let body = bodyParts.join('\n\n').trim()
+  if (!body && article.preview_text?.trim()) {
+    body = article.preview_text.trim()
+  }
+  if (body) {
+    lines.push('', body)
+  }
+
+  return lines.join('\n')
+}
+
+// --- 投稿の Markdown 変換 ---
+
+async function formatStatus(
+  status: FxStatus,
+  renderCtx: RenderContext,
+  quoteDepth = 0,
+): Promise<string> {
+  const prefix = quoteDepth > 0 ? '> '.repeat(quoteDepth) : ''
+  const lines: string[] = []
+
+  lines.push(
+    `${prefix}**${status.author.name}** (@${status.author.screen_name})  ${status.created_at}`,
+  )
+  lines.push(prefix)
+
+  const text = (status.text ?? '').trim()
+  if (text) {
+    for (const line of text.split('\n')) {
+      lines.push(prefix + line)
+    }
+  }
+
+  for (const media of normalizeMedia(status.media)) {
+    const rendered = await renderMedia(media, renderCtx)
+    if (!rendered) continue
+    lines.push(prefix)
+    for (const line of rendered.split('\n')) {
+      lines.push(prefix + line)
+    }
+  }
+
+  if (status.poll?.choices && status.poll.choices.length > 0) {
+    lines.push(prefix)
+    lines.push(`${prefix}**Poll** (${status.poll.total_votes ?? 0} votes)`)
+    for (const choice of status.poll.choices) {
+      lines.push(`${prefix}- ${choice.label} (${choice.percentage}%, ${choice.count})`)
+    }
+  }
+
+  if (status.article && (status.article.content || status.article.title || status.article.preview_text)) {
+    const articleMarkdown = await renderArticle(status.article, renderCtx)
+    if (articleMarkdown) {
+      lines.push(prefix)
+      lines.push(`${prefix}---`)
+      lines.push(prefix)
+      for (const line of articleMarkdown.split('\n')) {
+        lines.push(prefix + line)
       }
+    }
+  }
+
+  if (status.quote) {
+    lines.push(prefix)
+    lines.push(`${prefix}> 引用:`)
+    if (isStatus(status.quote)) {
+      lines.push(await formatStatus(status.quote, renderCtx, quoteDepth + 1))
+    } else if (isTombstone(status.quote)) {
+      const reason = status.quote.reason ? ` (${status.quote.reason})` : ''
+      const message = status.quote.message || '引用ポストは利用できません'
+      lines.push(`${prefix}> ${message}${reason}`)
     }
   }
 
   return lines.join('\n')
 }
 
-// --- スレッド・ツリー構築 ---
+// --- スレッド・返信ツリー ---
 
-async function traceMainThread(
-  startTweetId: string,
-  oauthCreds: OAuthCredentials | null,
-  bearerToken: string | undefined,
-): Promise<{ tweets: TweetData[]; includes: Includes }> {
-  const chain: TweetData[] = []
-  const accumulatedIncludes: Includes = {}
-  const visited = new Set<string>()
+function buildSubTrees(replies: FxStatus[], mainThread: FxStatus[]): FxStatus[][] {
+  const mainThreadIds = new Set(mainThread.map((status) => status.id))
+  const mainThreadAuthorIds = new Set(
+    mainThread.map((status) => status.author?.id).filter((id): id is string => !!id),
+  )
+  const mainThreadAuthorNames = new Set(
+    mainThread
+      .map((status) => status.author?.screen_name)
+      .filter((name): name is string => !!name),
+  )
 
-  const startResponse = await fetchTweet(startTweetId, oauthCreds, bearerToken)
-  chain.push(startResponse.data)
-  mergeIncludes(accumulatedIncludes, startResponse.includes)
-  visited.add(startTweetId)
+  const nonMainReplies = replies.filter((reply) => !mainThreadIds.has(reply.id))
+  const childrenByParent = new Map<string, FxStatus[]>()
+  for (const reply of nonMainReplies) {
+    const parentId = reply.replying_to?.status
+    if (!parentId) continue
+    const children = childrenByParent.get(parentId) ?? []
+    children.push(reply)
+    childrenByParent.set(parentId, children)
+  }
 
-  let currentTweet = startResponse.data
-  while (chain.length < MAX_CHAIN_LENGTH) {
-    const repliedToRef = currentTweet.referenced_tweets?.find((r) => r.type === 'replied_to')
-    if (!repliedToRef || visited.has(repliedToRef.id)) break
+  const byCreatedAt = (a: FxStatus, b: FxStatus) =>
+    (a.created_timestamp ?? 0) - (b.created_timestamp ?? 0)
+  for (const children of childrenByParent.values()) {
+    children.sort(byCreatedAt)
+  }
 
-    visited.add(repliedToRef.id)
-    try {
-      const parentResponse = await fetchTweet(repliedToRef.id, oauthCreds, bearerToken)
-      chain.push(parentResponse.data)
-      mergeIncludes(accumulatedIncludes, parentResponse.includes)
-      currentTweet = parentResponse.data
-    } catch {
-      break // 親ツイートが取得できない場合はここで停止
+  const hasMainThreadAuthor = (status: FxStatus, seen: Set<string>): boolean => {
+    if (seen.has(status.id)) return false
+    seen.add(status.id)
+    if (
+      mainThreadAuthorIds.has(status.author?.id) ||
+      mainThreadAuthorNames.has(status.author?.screen_name)
+    ) {
+      return true
+    }
+    return (childrenByParent.get(status.id) ?? []).some((child) =>
+      hasMainThreadAuthor(child, seen),
+    )
+  }
+
+  const flatten = (status: FxStatus, seen: Set<string>): FxStatus[] => {
+    if (seen.has(status.id)) return []
+    seen.add(status.id)
+    const result = [status]
+    for (const child of childrenByParent.get(status.id) ?? []) {
+      result.push(...flatten(child, seen))
+    }
+    return result
+  }
+
+  const roots: FxStatus[] = []
+  const addedRoots = new Set<string>()
+  for (const threadStatus of mainThread) {
+    for (const child of childrenByParent.get(threadStatus.id) ?? []) {
+      if (addedRoots.has(child.id)) continue
+      addedRoots.add(child.id)
+      roots.push(child)
     }
   }
 
-  // ルート → 指定ツイートの時系列順に反転
-  chain.reverse()
-
-  return { tweets: chain, includes: accumulatedIncludes }
+  const subTrees: FxStatus[][] = []
+  for (const root of roots) {
+    if (!hasMainThreadAuthor(root, new Set())) continue
+    const flattened = flatten(root, new Set())
+    if (flattened.length > 0) subTrees.push(flattened)
+  }
+  return subTrees
 }
 
-function buildReplyTree(
-  tweets: TweetData[],
-  specifiedTweetId: string,
-  includes: Includes,
-): TweetNode[] {
-  // 親ツイートID → 子ツイート配列のマップを構築
-  const childrenMap = new Map<string, TweetData[]>()
-  for (const t of tweets) {
-    const repliedTo = t.referenced_tweets?.find((r) => r.type === 'replied_to')
-    if (repliedTo) {
-      const children = childrenMap.get(repliedTo.id) ?? []
-      children.push(t)
-      childrenMap.set(repliedTo.id, children)
-    }
-  }
-
-  // 指定ツイートへの直接リプライをルートとする
-  const directReplies = childrenMap.get(specifiedTweetId) ?? []
-
-  function buildNode(tweet: TweetData): TweetNode {
-    const author = includes.users?.find((u) => u.id === tweet.author_id) ?? {
-      id: tweet.author_id,
-      name: 'Unknown',
-      username: 'unknown',
-    }
-    const children = (childrenMap.get(tweet.id) ?? [])
-      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-      .map(buildNode)
-    return { tweet, author, children }
-  }
-
-  return directReplies
-    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-    .map(buildNode)
-}
-
-function filterSubTrees(subTrees: TweetNode[], mainThreadAuthorIds: Set<string>): TweetNode[] {
-  function hasMainThreadAuthor(node: TweetNode): boolean {
-    if (mainThreadAuthorIds.has(node.tweet.author_id)) return true
-    return node.children.some(hasMainThreadAuthor)
-  }
-  return subTrees.filter(hasMainThreadAuthor)
-}
-
-function flattenTree(node: TweetNode): TweetNode[] {
-  const result: TweetNode[] = [node]
-  for (const child of node.children) {
-    result.push(...flattenTree(child))
-  }
-  return result
+function collectMediaUrls(status: FxStatus): string[] {
+  return normalizeMedia(status.media).map((media) => media.url)
 }
 
 // --- ハンドラー ---
@@ -451,30 +877,13 @@ function flattenTree(node: TweetNode): TweetNode[] {
 const xPostHandler: Handler = {
   name: 'x-post',
   priority: 10,
-  envPrefix: 'X_API',
-  configSchema: [
-    { key: 'consumer_key', description: 'OAuth 1.0a Consumer Key', required: true, secret: true },
-    { key: 'consumer_secret', description: 'OAuth 1.0a Consumer Secret', required: true, secret: true },
-    { key: 'access_token', description: 'OAuth 1.0a Access Token', required: true, secret: true },
-    { key: 'access_token_secret', description: 'OAuth 1.0a Access Token Secret', required: true, secret: true },
-    { key: 'bearer_token', description: 'Bearer Token', secret: true },
-  ],
 
-  status(ctx: ClipContext) {
-    const hasOAuth = OAUTH_CONFIG_KEYS.every((k) => !!ctx.config.get(k))
-    const hasBearer = !!ctx.config.get('bearer_token')
-    const available = hasOAuth || hasBearer
-    return {
-      available,
-      ...(!available ? { reason: 'bearer_token または OAuth 1.0a 設定（consumer_key, consumer_secret, access_token, access_token_secret）が未設定です' } : {}),
-    }
+  status() {
+    return { available: true }
   },
 
   match(url: string): boolean {
-    return (
-      /^https:\/\/x\.com\/[^/]+\/status\/\d+/.test(url) ||
-      /^https:\/\/twitter\.com\/[^/]+\/status\/\d+/.test(url)
-    )
+    return STATUS_URL_RE.test(url)
   },
 
   async fetch(url: string, ctx: ClipContext): Promise<ClipData> {
@@ -482,94 +891,86 @@ const xPostHandler: Handler = {
     if (!tweetIdMatch) throw new Error(`Invalid tweet URL: ${url}`)
     const tweetId = tweetIdMatch[1]
 
-    const oauthCreds = getOAuthCredentials(ctx)
-    const bearerToken = ctx.config.get('bearer_token')
-    if (!oauthCreds && !bearerToken) {
-      throw new Error('bearer_token または OAuth 1.0a 設定（consumer_key, consumer_secret, access_token, access_token_secret）が未設定です')
+    ctx.logger.info(`FxTwitter API からツイート ${tweetId} を取得中...`)
+    const threadResponse = await fetchThread(tweetId)
+    const specifiedTweet = threadResponse.status
+    if (!specifiedTweet) {
+      throw new Error('ツイートが見つかりませんでした')
+    }
+    if (isTombstone(specifiedTweet)) {
+      const reason = specifiedTweet.reason ? ` (${specifiedTweet.reason})` : ''
+      const message = specifiedTweet.message || 'ツイートを取得できません'
+      throw new Error(`${message}${reason}`)
+    }
+    if (!isStatus(specifiedTweet)) {
+      throw new Error('ツイートのデータが取得できませんでした')
     }
 
-    // 1. メインスレッド構築
-    ctx.logger.info('メインスレッドを構築中...')
-    const { tweets: mainThreadTweets, includes: allIncludes } = await traceMainThread(tweetId, oauthCreds, bearerToken)
+    const author = specifiedTweet.author
+    if (!author) throw new Error('ツイート作成者の情報が取得できませんでした')
 
-    // 指定ツイートの取得
-    const specifiedTweet = mainThreadTweets.find((t) => t.id === tweetId)!
-    const specifiedAuthor = allIncludes.users?.find((u) => u.id === specifiedTweet.author_id)
-    if (!specifiedAuthor) throw new Error('ツイート作成者の情報が取得できませんでした')
+    ctx.logger.debug(`ツイート取得完了: @${author.screen_name}`)
 
-    // 2. メインスレッド参加者の author_id セット
-    const mainThreadAuthorIds = new Set(mainThreadTweets.map((t) => t.author_id))
-
-    // 3. 会話ツイート検索 & サブツリー構築
-    let subTrees: TweetNode[] = []
-    const conversationId = specifiedTweet.conversation_id ?? tweetId
-    try {
-      ctx.logger.info('会話ツイートを検索中...')
-      const { tweets: conversationTweets, includes: convIncludes } = await searchConversationTweets(
-        conversationId,
-        oauthCreds,
-        bearerToken,
-      )
-      mergeIncludes(allIncludes, convIncludes)
-
-      // メインスレッドのツイートを除外
-      const mainThreadIds = new Set(mainThreadTweets.map((t) => t.id))
-      const nonMainTweets = conversationTweets.filter((t) => !mainThreadIds.has(t.id))
-
-      // 4. サブツリー構築 & フィルタリング
-      const allSubTrees = buildReplyTree(nonMainTweets, tweetId, allIncludes)
-      subTrees = filterSubTrees(allSubTrees, mainThreadAuthorIds)
-    } catch {
-      // 検索失敗時はメインスレッドのみで続行
+    const threadStatuses = (threadResponse.thread ?? []).filter(isStatus)
+    const mainThread: FxStatus[] = []
+    const seenThreadIds = new Set<string>()
+    for (const status of [...threadStatuses, specifiedTweet]) {
+      if (seenThreadIds.has(status.id)) continue
+      seenThreadIds.add(status.id)
+      mainThread.push(status)
     }
 
-    // 5. メディアダウンロード（全ツイートのメディアを一括ダウンロード）
-    const attachmentsDir = ctx.attachmentsDir ? `${ctx.attachmentsDir}/x-${tweetId}-${specifiedAuthor.username}` : undefined
-    const mediaPathMap = new Map<string, string>() // media_key → local path
-    if (attachmentsDir) {
-      await mkdir(attachmentsDir, { recursive: true })
-      if (allIncludes.media) {
-        ctx.logger.info('メディアをダウンロード中...')
-        for (const media of allIncludes.media) {
-          const localPath = await downloadMedia(media, attachmentsDir)
-          if (localPath) {
-            ctx.logger.debug(`メディアダウンロード完了: ${localPath}`)
-            mediaPathMap.set(media.media_key, localPath)
-          }
-        }
+    let subTrees: FxStatus[][] = []
+    const hasReplies =
+      (specifiedTweet.replies ?? 0) > 0 ||
+      mainThread.some((status) => (status.replies ?? 0) > 0)
+    if (hasReplies) {
+      try {
+        ctx.logger.info('返信を取得中...')
+        const replies = await fetchConversationReplies(tweetId)
+        subTrees = buildSubTrees(replies, mainThread)
+        ctx.logger.debug(`サブツリー: ${subTrees.length} 件`)
+      } catch (error) {
+        ctx.logger.warn(`返信の取得に失敗したためメインスレッドのみで続行します: ${errorMessage(error)}`)
       }
     }
 
-    // 6. コンテンツ組み立て
+    const attachmentsDir = ctx.attachmentsDir
+      ? `${ctx.attachmentsDir}/x-${tweetId}-${author.screen_name}`
+      : undefined
+    if (attachmentsDir) {
+      await mkdir(attachmentsDir, { recursive: true })
+    }
+
+    const renderCtx: RenderContext = {
+      clipCtx: ctx,
+      attachmentsDir,
+      mediaCache: new Map(),
+      attachmentIndex: 0,
+    }
+
     ctx.logger.info('コンテンツを生成中...')
-    const isSingleTweet = mainThreadTweets.length === 1 && subTrees.length === 0
+    const isSingleTweet = mainThread.length === 1 && subTrees.length === 0
     let content: string
 
     if (isSingleTweet) {
-      // 従来と同じ出力（見出しなし）
-      content = formatTweet(specifiedTweet, specifiedAuthor, allIncludes, 0, mediaPathMap)
+      content = await formatStatus(specifiedTweet, renderCtx)
     } else {
       const sections: string[] = []
 
-      // Main Thread セクション
       const mainThreadLines: string[] = ['## Main Thread', '']
-      for (let i = 0; i < mainThreadTweets.length; i++) {
-        const t = mainThreadTweets[i]
-        const a = allIncludes.users?.find((u) => u.id === t.author_id)
-        if (!a) continue
+      for (let i = 0; i < mainThread.length; i++) {
         if (i > 0) mainThreadLines.push('', '---', '')
-        mainThreadLines.push(formatTweet(t, a, allIncludes, 0, mediaPathMap))
+        mainThreadLines.push(await formatStatus(mainThread[i], renderCtx))
       }
       sections.push(mainThreadLines.join('\n'))
 
-      // Sub tree セクション
       for (let i = 0; i < subTrees.length; i++) {
         const treeLines: string[] = [`## Sub tree ${i + 1}`, '']
-        const flattened = flattenTree(subTrees[i])
+        const flattened = subTrees[i]
         for (let j = 0; j < flattened.length; j++) {
-          const node = flattened[j]
           if (j > 0) treeLines.push('', '---', '')
-          treeLines.push(formatTweet(node.tweet, node.author, allIncludes, 0, mediaPathMap))
+          treeLines.push(await formatStatus(flattened[j], renderCtx))
         }
         sections.push(treeLines.join('\n'))
       }
@@ -578,21 +979,25 @@ const xPostHandler: Handler = {
     }
 
     return {
-      title: `${specifiedAuthor.name} (@${specifiedAuthor.username}) — ${specifiedTweet.created_at}`,
+      title: `${author.name} (@${author.screen_name}) — ${specifiedTweet.created_at}`,
       content,
-      filename: `x-${tweetId}-${specifiedAuthor.username}`,
+      filename: `x-${tweetId}-${author.screen_name}`,
       metadata: {
-        authorName: specifiedAuthor.name,
-        authorUsername: specifiedAuthor.username,
-        tweetId,
+        authorName: author.name,
+        authorUsername: author.screen_name,
+        tweetId: specifiedTweet.id || tweetId,
         createdAt: specifiedTweet.created_at,
-        likeCount: specifiedTweet.public_metrics.like_count,
-        retweetCount: specifiedTweet.public_metrics.retweet_count,
-        replyCount: specifiedTweet.public_metrics.reply_count,
-        quoteCount: specifiedTweet.public_metrics.quote_count,
-        mediaUrls: specifiedTweet.attachments?.media_keys
-          ?.map((key) => allIncludes.media?.find((m) => m.media_key === key)?.url)
-          .filter(Boolean) ?? [],
+        likeCount: specifiedTweet.likes,
+        retweetCount: specifiedTweet.reposts,
+        replyCount: specifiedTweet.replies,
+        quoteCount: specifiedTweet.quotes,
+        mediaUrls: collectMediaUrls(specifiedTweet),
+        ...(specifiedTweet.views !== undefined && specifiedTweet.views !== null
+          ? { viewCount: specifiedTweet.views }
+          : {}),
+        ...(specifiedTweet.bookmarks !== undefined && specifiedTweet.bookmarks !== null
+          ? { bookmarkCount: specifiedTweet.bookmarks }
+          : {}),
       },
     }
   },
