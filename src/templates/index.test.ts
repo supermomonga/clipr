@@ -42,7 +42,7 @@ describe('templates index', () => {
     const tweetData = {
       ...baseData,
       handler: 'x-post',
-      content: 'This is a test tweet from official API!',
+      content: 'This is a test tweet from FxTwitter API v2!',
       metadata: {
         authorName: 'Test User',
         authorUsername: 'testuser',
@@ -59,37 +59,9 @@ describe('templates index', () => {
 
     expect(result).toContain('Test User')
     expect(result).toContain('@testuser')
-    expect(result).toContain('This is a test tweet from official API!')
+    expect(result).toContain('This is a test tweet from FxTwitter API v2!')
     expect(result).toContain('likes: 200')
     expect(result).toContain('retweets: 100')
-  })
-
-  it('renders x-post-experimental template', async () => {
-    const { renderTemplate } = await import('./index.js')
-
-    const tweetData = {
-      ...baseData,
-      handler: 'x-post-experimental',
-      content: 'This is a test tweet!',
-      metadata: {
-        authorName: 'Test User',
-        authorUsername: 'testuser',
-        tweetId: '1234567890',
-        createdAt: '2024-01-01T00:00:00.000Z',
-        likeCount: 100,
-        retweetCount: 50,
-        replyCount: 10,
-        mediaUrls: [],
-      },
-    }
-
-    const result = await renderTemplate({ handlerName: 'x-post-experimental', data: tweetData })
-
-    expect(result).toContain('Test User')
-    expect(result).toContain('@testuser')
-    expect(result).toContain('This is a test tweet!')
-    expect(result).toContain('likes: 100')
-    expect(result).toContain('retweets: 50')
   })
 
   it('renders github-repo template', async () => {

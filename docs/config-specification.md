@@ -22,8 +22,8 @@ clipr config remove <key> [--scope <scope>]
 - **configSchema に存在しないキーはエラーで拒否する**
 
 ```
-$ clipr config set x-post.consumer_key "my-key"
-Set x-post.consumer_key in user scope (~/.config/clipr/config.toml)
+$ clipr config set github-repo.token "ghp_xxx"
+Set github-repo.token in user scope (~/.config/clipr/config.toml)
 
 $ clipr config set github-repo.token "ghp_xxx" --scope local
 Set github-repo.token in local scope (./.clipr/config.toml)
@@ -38,39 +38,24 @@ $ clipr config set
 
 Configurable keys:
 
-[x-post] (envPrefix: X_API)
-  consumer_key          OAuth 1.0a Consumer Key [required, secret]
-  consumer_secret       OAuth 1.0a Consumer Secret [required, secret]
-  access_token          OAuth 1.0a Access Token [required, secret]
-  access_token_secret   OAuth 1.0a Access Token Secret [required, secret]
-  bearer_token          Bearer Token [secret]
-
-[x-post-experimental] (envPrefix: X_EXP_API)
-  consumer_key          OAuth 1.0a Consumer Key [required, secret]
-  consumer_secret       OAuth 1.0a Consumer Secret [required, secret]
-  access_token          OAuth 1.0a Access Token [required, secret]
-  access_token_secret   OAuth 1.0a Access Token Secret [required, secret]
-  bearer_token          Bearer Token [secret]
-
 [github-repo] (envPrefix: GITHUB)
   token                 GitHub Personal Access Token [secret]
 
 Usage: clipr config set <handler>.<key> <value> [--scope <scope>]
 ```
 
+`x-post` ハンドラーは FxTwitter API v2 を使用するため認証情報が不要で、`configSchema` を持たない。
+
 ### `clipr config show <key>`
 
 指定されたキーの解決済みの値とソースを表示する。
 
 ```
-$ clipr config show x-post.consumer_key
-x-post.consumer_key = "abc1****" (source: user)
+$ clipr config show github-repo.token
+github-repo.token = "ghp_****" (source: user)
 
-$ clipr config show x-post.bearer_token
-x-post.bearer_token = "xyz7****" (source: env)
-
-$ clipr config show x-post.nonexistent
-Error: Unknown config key: x-post.nonexistent
+$ clipr config show github-repo.nonexistent
+Error: Unknown config key: github-repo.nonexistent
 ```
 
 - 機密値（`secret: true`）はマスクして表示
@@ -86,14 +71,13 @@ Error: Unknown config key: x-post.nonexistent
 $ clipr config list
 
 --- env ---
-x-post.bearer_token = "xyz7****"
+github-repo.token = "ghp_****"
 
 --- local (./.clipr/config.toml) ---
 github-repo.token = "ghp_****"
 
 --- user (~/.config/clipr/config.toml) ---
-x-post.consumer_key = "abc1****"
-x-post.consumer_secret = "def2****"
+github-repo.token = "ghp_****"
 ```
 
 - 機密値はマスクして表示
@@ -106,12 +90,11 @@ x-post.consumer_secret = "def2****"
 ```
 $ clipr config list --scope=user
 
-x-post.consumer_key = "abc1****"
-x-post.consumer_secret = "def2****"
+github-repo.token = "ghp_****"
 
 $ clipr config list --scope=env
 
-x-post.bearer_token = "xyz7****"
+github-repo.token = "ghp_****"
 ```
 
 ### `clipr config remove <key>`
@@ -122,8 +105,8 @@ x-post.bearer_token = "xyz7****"
 - 該当スコープの TOML ファイルからキーを削除
 
 ```
-$ clipr config remove x-post.consumer_key
-Removed x-post.consumer_key from user scope (~/.config/clipr/config.toml)
+$ clipr config remove github-repo.token
+Removed github-repo.token from user scope (~/.config/clipr/config.toml)
 ```
 
 ## スコープ
@@ -145,17 +128,11 @@ env（環境変数） > local（プロジェクト） > user（ユーザー）
 ```toml
 # ~/.config/clipr/config.toml
 
-[x-post]
-consumer_key = "my-consumer-key"
-consumer_secret = "my-consumer-secret"
-access_token = "my-access-token"
-access_token_secret = "my-access-token-secret"
-
 [github-repo]
 token = "ghp_xxxxxxxxxxxx"
 ```
 
-CLI での指定はドット区切り（`x-post.consumer_key`）、TOML 内ではセクション + キー。
+CLI での指定はドット区切り（`github-repo.token`）、TOML 内ではセクション + キー。
 
 ## 環境変数マッピング
 
@@ -163,9 +140,6 @@ CLI での指定はドット区切り（`x-post.consumer_key`）、TOML 内で�
 
 | ハンドラー | envPrefix | config key | 環境変数 |
 |-----------|-----------|------------|----------|
-| x-post | `X_API` | `consumer_key` | `CLIPR_X_API_CONSUMER_KEY` |
-| x-post | `X_API` | `bearer_token` | `CLIPR_X_API_BEARER_TOKEN` |
-| x-post-experimental | `X_EXP_API` | `consumer_key` | `CLIPR_X_EXP_API_CONSUMER_KEY` |
 | github-repo | `GITHUB` | `token` | `CLIPR_GITHUB_TOKEN` |
 
 ## 型定義
@@ -218,38 +192,6 @@ interface HandlerConfig {
 
 ## ビルトインハンドラーの configSchema
 
-### x-post
-
-```typescript
-{
-  name: 'x-post',
-  envPrefix: 'X_API',
-  configSchema: [
-    { key: 'consumer_key', description: 'OAuth 1.0a Consumer Key', required: true, secret: true },
-    { key: 'consumer_secret', description: 'OAuth 1.0a Consumer Secret', required: true, secret: true },
-    { key: 'access_token', description: 'OAuth 1.0a Access Token', required: true, secret: true },
-    { key: 'access_token_secret', description: 'OAuth 1.0a Access Token Secret', required: true, secret: true },
-    { key: 'bearer_token', description: 'Bearer Token', secret: true },
-  ],
-}
-```
-
-### x-post-experimental
-
-```typescript
-{
-  name: 'x-post-experimental',
-  envPrefix: 'X_EXP_API',
-  configSchema: [
-    { key: 'consumer_key', description: 'OAuth 1.0a Consumer Key', required: true, secret: true },
-    { key: 'consumer_secret', description: 'OAuth 1.0a Consumer Secret', required: true, secret: true },
-    { key: 'access_token', description: 'OAuth 1.0a Access Token', required: true, secret: true },
-    { key: 'access_token_secret', description: 'OAuth 1.0a Access Token Secret', required: true, secret: true },
-    { key: 'bearer_token', description: 'Bearer Token', secret: true },
-  ],
-}
-```
-
 ### github-repo
 
 ```typescript
@@ -262,7 +204,7 @@ interface HandlerConfig {
 }
 ```
 
-### note / generic
+### x-post / note / generic
 
 認証情報を使用しないため、`envPrefix` と `configSchema` は未定義。
 

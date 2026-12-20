@@ -30,6 +30,5 @@ export type {
 // Builtin handlers
 export { default as genericHandler } from './handlers/generic.js'
 export { default as xPostHandler } from './handlers/x-post.js'
-export { default as xPostExperimentalHandler } from './handlers/x-post-experimental.js'
 export { default as githubRepoHandler } from './handlers/github-repo.js'
 export { default as noteHandler } from './handlers/note.js'
