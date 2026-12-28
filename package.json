@@ -1,6 +1,6 @@
 {
   "name": "@supermomonga/clipr",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "module": "index.ts",
   "type": "module",
   "bin": {
@@ -19,7 +19,7 @@
   "files": ["src"],
   "publishConfig": {
     "registry": "https://npm.pkg.github.com",
-    "access": "restricted"
+    "access": "public"
   },
   "repository": {
     "type": "git",
