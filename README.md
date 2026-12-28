@@ -20,7 +20,7 @@ Obsidian などのノート管理ツールへの取り込みや、シェルス�
 
 ### bunx で直接実行（推奨）
 
-GitHub Packages からプライベートパッケージとして公開されているため、`bunx` で直接実行できます。
+GitHub Packages で公開されているため、`bunx` で直接実行できます。
 
 ```sh
 # 1. .npmrc に認証設定を追加（初回のみ）
@@ -29,6 +29,7 @@ echo "//npm.pkg.github.com/:_authToken=YOUR_GITHUB_TOKEN" >> ~/.npmrc
 ```
 
 `YOUR_GITHUB_TOKEN` には `read:packages` スコープを持つ GitHub Personal Access Token を設定してください。
+GitHub Packages の npm レジストリは、パブリックパッケージでも取得時に認証が必要です。
 
 ```sh
 # 2. bunx で実行
